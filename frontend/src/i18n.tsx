@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import english from './en.json'
+import secretEnglish from './en-secrets.json'
 
 export type Language = 'en' | 'ru'
-const dictionary: Record<string, string> = english
+const dictionary: Record<string, string> = { ...english, ...secretEnglish }
 const key = 'infra-hub-language'
 function initialLanguage(): Language {
   try { const saved = localStorage.getItem(key); if (saved === 'en' || saved === 'ru') return saved } catch { /* In-memory choice remains available. */ }

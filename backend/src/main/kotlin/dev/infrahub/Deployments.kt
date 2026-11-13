@@ -29,7 +29,7 @@ data class Deployment(
 )
 
 @Repository
-class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper, private val queue: QueueStore) {
+class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper, private val queue: QueueStore, private val secrets: ApplicationSecrets) {
     private fun row(rs: ResultSet) = Deployment(rs.getObject("id", UUID::class.java), rs.getObject("application_id", UUID::class.java),
         rs.getObject("build_id", UUID::class.java), rs.getString("image_reference"), rs.getString("status"), rs.getString("message"),
         rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("finished_at")?.toInstant(), rs.getTimestamp("started_at")?.toInstant(),
@@ -112,8 +112,14 @@ class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: Transactio
         val reference = build.image?.reference ?: if (yaml != null && yaml.definition.build.artifact == null) "source:${build.source.sha}" else throw Conflict("Выберите успешную сборку этого проекта с опубликованным образом")
         val execution = yaml?.let { YamlExecution(it, environment(appId)) }
         jdbc.update("INSERT INTO deployments(id,application_id,build_id,image_reference,yaml_execution) VALUES (?,?,?,?,?::jsonb)", input.requestId, appId, input.buildId, reference, execution?.let(mapper::writeValueAsString))
+        jdbc.update("UPDATE deployments SET secret_snapshot=?::jsonb WHERE id=?", mapper.writeValueAsString(secrets.snapshot(appId)), input.requestId)
         get(input.requestId)
     }!!
+    fun releaseEnvironment(id: UUID): Map<String, String> {
+        val release = get(id)
+        val snapshot = jdbc.queryForObject("SELECT secret_snapshot::text FROM deployments WHERE id=?", String::class.java, id)!!
+        return environment(release.applicationId) + secrets.decrypt(release.applicationId, snapshot)
+    }
     fun yamlExecution(id: UUID): YamlExecution? = jdbc.queryForObject("SELECT yaml_execution::text FROM deployments WHERE id=?", String::class.java, id)?.let { mapper.readValue(it, YamlExecution::class.java) }
     fun rollback(appId: UUID, requestId: UUID): Deployment = tx.execute {
         jdbc.execute("SELECT pg_advisory_xact_lock(4821902)")
@@ -126,7 +132,9 @@ class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: Transactio
         val current = app.currentDeployment?.let(::get) ?: throw Conflict("У приложения ещё нет работающего выпуска")
         val previous = jdbc.query("SELECT * FROM deployments WHERE application_id = ? AND status = 'SUCCEEDED' AND build_id <> ? ORDER BY created_at DESC LIMIT 1", { rs, _ -> row(rs) }, appId, current.buildId).firstOrNull()
             ?: throw Conflict("Предыдущего успешного выпуска пока нет")
-        enqueue(appId, NewDeployment(requestId, previous.buildId))
+        val release = enqueue(appId, NewDeployment(requestId, previous.buildId))
+        jdbc.update("UPDATE deployments SET secret_snapshot=(SELECT secret_snapshot FROM deployments WHERE id=?) WHERE id=?", previous.id, release.id)
+        release
     }!!
     fun retry(id: UUID): Deployment = tx.execute {
         jdbc.execute("SELECT pg_advisory_xact_lock(4821902)")

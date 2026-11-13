@@ -59,12 +59,14 @@ def write(path, value):
 
 http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-def healthy(expected):
+def healthy(expected, environment=None):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
             obj = inspect(container(c['service']))
             assert obj['Image'] == expected and obj['State']['Running']
+            effective = dict(item.split('=', 1) for item in obj['Config']['Env'])
+            assert all(effective.get(k) == v for k, v in (environment or {}).items())
             ip = next(iter(obj['NetworkSettings']['Networks'].values()))['IPAddress']
             with http.open('http://' + ip + ':' + str(p['containerPort']) + p['healthPath'], timeout=3) as response:
                 assert response.status == 200
@@ -87,7 +89,7 @@ def restart_web():
 
 
 record = json.loads(record_file.read_text()) if record_file.exists() else None
-if record and record.get('status') == 'SUCCEEDED' and healthy(p['imageId']):
+if record and record.get('status') == 'SUCCEEDED' and healthy(p['imageId'], p.get('environment', {})):
     print(json.dumps(record['result'])); sys.exit(0)
 if record and record.get('status') == 'FAILED':
     print(json.dumps(record['result'])); sys.exit(0)
@@ -100,7 +102,8 @@ for mount in resolved['services'][c['service']].get('volumes',[]):
     source=resolved['volumes'][mount['source']]['name'] if mount['type']=='volume' else mount['source']
     assert actual_mounts[mount['target']]==source
 actual_env=dict(item.split('=',1) for item in old['Config']['Env'])
-assert all(actual_env.get(k)==str(v) for k,v in resolved['services'][c['service']].get('environment',{}).items())
+previous_environment = json.loads(override.read_text()).get('services', {}).get(c['service'], {}).get('environment', {}) if override.exists() else {}
+assert all(k in previous_environment or actual_env.get(k)==str(v) for k,v in resolved['services'][c['service']].get('environment',{}).items())
 if c['webService']:
     web=inspect(container(c['webService']))
     web_mounts={m['Destination']:m['Source'] for m in web['Mounts'] if m['Type']=='bind'}
@@ -158,6 +161,7 @@ try:
         stage_site.chmod(0o755)
     phase = 'Переключение Compose'
     next_override = {'services': {c['service']: {'image': p['imageId'], 'user': record['user'], 'entrypoint': record['entrypoint'], 'command': record['command']}}}
+    next_override['services'][c['service']]['environment'] = p.get('environment', {})
     health = record.get('healthcheck')
     if health:
         spec = {'test': health['Test']}
@@ -172,7 +176,7 @@ try:
         stage_site.rename(site)
     restart_web()
     phase = 'Проверка API и версии'
-    assert healthy(p['imageId'])
+    assert healthy(p['imageId'], p.get('environment', {}))
     result = {'status': 'SUCCEEDED', 'deploymentId': release, 'imageId': p['imageId'], 'message': 'Существующий Compose обновлён; backend, сайт, внешний API и версия проверены. Данные и сети сохранены.'}
     record.update(status='SUCCEEDED', result=result)
     write(record_file, record)

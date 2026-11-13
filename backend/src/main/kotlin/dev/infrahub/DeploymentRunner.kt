@@ -112,8 +112,9 @@ class DeploymentRunner(
         Files.writeString(payload, mapper.writeValueAsString(mapOf(
             "applicationId" to app.id, "deploymentId" to deployment.id, "imageReference" to deployment.imageReference,
             "imageId" to imageId, "hostPort" to app.hostPort, "containerPort" to app.containerPort,
-            "healthPath" to app.healthPath, "environment" to store.environment(app.id), "configuration" to app.configuration
+            "healthPath" to app.healthPath, "environment" to store.releaseEnvironment(deployment.id), "configuration" to app.configuration
         )))
+        Files.setPosixFilePermissions(payload, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
         val scriptName = when (app.kind) { "COMPOSE" -> "apply-compose.py"; "ANDROID" -> "apply-android.py"; else -> "apply.py" }
         val script = javaClass.getResource("/deploy/$scriptName")!!.readText()
         val command = "python3 -c '" + script.replace("'", "'\"'\"'") + "'"
