@@ -10,7 +10,7 @@ import kotlin.system.exitProcess
 /** Local owner console: requires the installation's database and GitHub credentials; never starts HTTP. */
 @Component
 @Profile("admin")
-class HubAdmin(private val apps: DeploymentStore, private val pipelines: PipelineService, private val mapper: ObjectMapper, private val mcp: McpAccess) : CommandLineRunner {
+class HubAdmin(private val apps: DeploymentStore, private val pipelines: PipelineService, private val mapper: ObjectMapper, private val mcp: McpAccess, private val googlePlay: GooglePlayReleases) : CommandLineRunner {
     override fun run(vararg args: String) {
         val input = mapper.readTree(System.`in`)
         require(input != null && input.isArray && input.size() in 1..20) { "Owner plan must be a nonempty JSON array" }
@@ -19,6 +19,7 @@ class HubAdmin(private val apps: DeploymentStore, private val pipelines: Pipelin
             when (action["action"].asText()) {
                 "mcp-token" -> mcp.create(mapper.treeToValue(value, NewMcpToken::class.java))
                 "mcp-revoke" -> { mcp.revoke(UUID.fromString(value["id"].asText())); mapOf("revoked" to true) }
+                "google-play-check" -> googlePlay.check(apps.application(UUID.fromString(value["application_id"].asText())))
                 "application" -> apps.create(mapper.treeToValue(value, NewApplication::class.java))
                 "pipeline" -> pipelines.create(mapper.treeToValue(value, NewPipeline::class.java))
                 "run" -> pipelines.start(UUID.fromString(value["id"].asText()))

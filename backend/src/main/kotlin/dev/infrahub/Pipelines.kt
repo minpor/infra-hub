@@ -15,7 +15,7 @@ data class PipelineReleaseRequest(val requestId: UUID, val expectedRef: String? 
 
 @Service
 @Profile("!worker & !deployer")
-class PipelineService(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val queue: QueueStore, private val deployments: DeploymentStore, private val github: GitHub, private val yamlSources: YamlSources, private val parser: DeploymentYaml) {
+class PipelineService(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val queue: QueueStore, private val deployments: DeploymentStore, private val github: GitHub, private val yamlSources: YamlSources, private val parser: DeploymentYaml, private val googlePlay: GooglePlayReleases) {
     private val running = AtomicBoolean(false)
     fun list() = jdbc.queryForList("SELECT * FROM pipelines ORDER BY id")
     fun create(input: NewPipeline): Map<String, Any> = tx.execute {
@@ -151,7 +151,7 @@ class PipelineService(private val jdbc: JdbcTemplate, private val tx: Transactio
             val node = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(response.body())
             val published = node["latestVersionCode"] ?: node["versionCode"]
             require(published != null && published.isIntegralNumber)
-            val code = Math.addExact(published.asInt(), 1)
+            val code = googlePlay.nextCode(application, published.asInt())
             require(code in 1..2100000000)
             selected = source.copy(command = "export HUB_ANDROID_CODE=$code; " + source.command)
         }

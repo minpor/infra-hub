@@ -2,11 +2,15 @@
 services:
   api:
     environment:
+      HUB_GOOGLE_PLAY_ENABLED: ${HUB_GOOGLE_PLAY_ENABLED:-false}
+      HUB_GOOGLE_PLAY_APPLICATION_ID: ${HUB_GOOGLE_PLAY_APPLICATION_ID:-}
+      HUB_GOOGLE_PLAY_CREDENTIALS_FILE: /run/google-play/service-account.json
       HUB_SECRETS_KEY_FILE: /run/hub-secrets/master.key
       HUB_ARTIFACT_DIRECTORY: /work/artifacts
     volumes:
       - release_artifacts:/work/artifacts:ro
       - /opt/infra-hub/secrets/environment:/run/hub-secrets:ro
+      - /opt/infra-hub/secrets/google-play:/run/google-play:ro
   deployer:
     image: infra-hub-deployer:local
     build:
@@ -28,6 +32,9 @@ services:
       HUB_DATABASE_PASSWORD: ${HUB_DATABASE_PASSWORD:?Required}
       HUB_SSH_DIRECTORY: /work/ssh
       HUB_DOCKER_HOST: unix:///run/build-docker.sock
+      HUB_GOOGLE_PLAY_ENABLED: ${HUB_GOOGLE_PLAY_ENABLED:-false}
+      HUB_GOOGLE_PLAY_APPLICATION_ID: ${HUB_GOOGLE_PLAY_APPLICATION_ID:-}
+      HUB_GOOGLE_PLAY_CREDENTIALS_FILE: /run/google-play/service-account.json
       HUB_SECRETS_KEY_FILE: /run/hub-secrets/master.key
       HUB_DEPLOY_DIRECTORY: /work/deployments
     volumes:
@@ -37,6 +44,7 @@ services:
       - release_artifacts:/work/artifacts
       - /opt/infra-hub/toolchains/android-sdk:/opt/android-sdk:ro
       - /opt/infra-hub/secrets/environment:/run/hub-secrets:ro
+      - /opt/infra-hub/secrets/google-play:/run/google-play:ro
       - /opt/infra-hub/secrets/android:/run/android-signing:ro
     depends_on:
       postgres: {condition: service_healthy}

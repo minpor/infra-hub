@@ -12,7 +12,7 @@ A manual preview on a paused pipeline builds without automatic deployment. Expli
 
 COMPOSE adoption preserves existing data/runtime configuration under documented assumptions; inspect [deployment semantics](deployments.md). Android polling/signing is currently tailored to Aukni: dev fingerprints `mobile/`, production reads versionName from `mobile/version.properties`, versionCode is derived from the published version endpoint, and artifact names/package/paths are constrained. Signing keys live only with the trusted deployer. Generic Java/Node installations should use STANDALONE until deliberately adapting these mechanisms.
 
-This is native branch-release orchestration, not execution of arbitrary GitHub Actions YAML. PR statuses, release tags and Google Play upload are not provided. Do not leave a second CI/deploy mechanism racing to manage the same environment.
+This is native branch-release orchestration, not execution of arbitrary GitHub Actions YAML. PR statuses and release tags are not provided. Google Play Alpha publication can be enabled for the Aukni Android PROD application; see [Google Play setup](google-play.md). Do not leave a second CI/deploy mechanism racing to manage the same environment.
 
 ## Environments and manual launches
 

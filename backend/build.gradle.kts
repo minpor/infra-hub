@@ -13,6 +13,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-oauth2-client")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+    implementation("com.google.auth:google-auth-library-oauth2-http:1.43.0")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.yaml:snakeyaml")
     implementation("org.flywaydb:flyway-core")

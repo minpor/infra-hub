@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
 @Component
 @Profile("deployer")
 class AndroidPublisher(
-    private val store: DeploymentStore, private val queue: QueueStore, private val ssh: SshTransport, private val mapper: ObjectMapper,
+    private val store: DeploymentStore, private val queue: QueueStore, private val ssh: SshTransport, private val mapper: ObjectMapper, private val googlePlay: GooglePlayReleases,
     @param:Value("\${hub.android-signing-directory:/run/android-signing}") private val keys: String,
     @param:Value("\${hub.android-tools:/opt/android-sdk/build-tools/35.0.0}") private val tools: String,
     @param:Value("\${hub.artifact-directory:/work/artifacts}") private val artifacts: String
@@ -127,7 +127,29 @@ class AndroidPublisher(
             if (!confirmed) throw RunnerFailure("APK записан, но внешний version API ещё не подтвердил checksum и versionCode; повторите сверку")
         }
         log("APK $version ($code): ${result["message"].asText()} · sha256:$sha\n")
+        var playMessage = ""
+        if (result["status"].asText() == "SUCCEEDED" && googlePlay.applies(app)) {
+            log("APK опубликован. Передача AAB в Google Play Alpha…\n")
+            val leaseLost = java.util.concurrent.atomic.AtomicBoolean(false)
+            val keeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+            val task = keeper.scheduleWithFixedDelay({
+                try { if (heartbeat() != BuildStatus.RUNNING) leaseLost.set(true) }
+                catch (_: Exception) { leaseLost.set(true) }
+            }, 0, 2, java.util.concurrent.TimeUnit.SECONDS)
+            try {
+                playMessage = googlePlay.publish(app, directory.resolve("aukni.aab"), directory.resolve("mapping.txt"), version, code, directory.resolve("google-play.json")).orEmpty()
+                if (leaseLost.get()) throw ExecutionStopped(false)
+                log(playMessage + "\n")
+            } catch (failure: Exception) {
+                log("APK уже опубликован. Google Play: " + if (failure is RunnerFailure || failure is IllegalArgumentException) (failure.message.orEmpty().take(500) + "\n") else "передача не подтверждена; повторите тот же выпуск.\n")
+                throw failure
+            } finally {
+                task.cancel(false)
+                keeper.shutdown()
+                keeper.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
         val lateCancel = store.get(d.id).status == "CANCEL_REQUESTED"
-        store.finish(d.id, owner, result["status"].asText(), result["message"].asText() + if (lateCancel) " Отмена поступила после начала публикации; сохранён фактический результат." else "")
+        store.finish(d.id, owner, result["status"].asText(), result["message"].asText() + " " + playMessage + if (lateCancel) " Отмена поступила после начала публикации; сохранён фактический результат." else "")
     }
 }
