@@ -6,11 +6,13 @@ services:
       HUB_GOOGLE_PLAY_APPLICATION_ID: ${HUB_GOOGLE_PLAY_APPLICATION_ID:-}
       HUB_GOOGLE_PLAY_CREDENTIALS_FILE: /run/google-play/service-account.json
       HUB_SECRETS_KEY_FILE: /run/hub-secrets/master.key
+      HUB_PERSONAL_SECRETS_KEY_FILE: /run/personal-secrets/master.key
       HUB_ARTIFACT_DIRECTORY: /work/artifacts
     volumes:
       - release_artifacts:/work/artifacts:ro
       - /opt/infra-hub/secrets/environment:/run/hub-secrets:ro
       - /opt/infra-hub/secrets/google-play:/run/google-play:ro
+      - /opt/infra-hub/secrets/personal:/run/personal-secrets:ro
   deployer:
     image: infra-hub-deployer:local
     build:

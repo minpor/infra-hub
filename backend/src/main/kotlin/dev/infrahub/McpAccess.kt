@@ -23,21 +23,41 @@ data class McpIdentity(val id: UUID, val name: String, val permissions: Set<Stri
     fun requireProject(project: UUID) { if (!allows(project)) throw MissingResource() }
 }
 class McpDenied : RuntimeException()
-data class NewMcpToken(val name: String, val permissions: Set<String>, val projectIds: Set<UUID>? = null, val expiresInDays: Int = 90)
+internal const val MCP_SECRET_READ = "SECRET_READ"
+data class NewMcpToken(
+    val name: String,
+    val permissions: Set<String>,
+    val projectIds: Set<UUID>? = null,
+    val expiresInDays: Int = 90,
+    val secretIds: Set<UUID> = emptySet()
+)
 
 @Service
 @Profile("!worker & !deployer")
 class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper) {
-    fun tokens(): List<Map<String, Any?>> = jdbc.query("SELECT id,name,permissions::text,project_ids::text,created_at,expires_at,last_used_at,revoked_at FROM mcp_tokens ORDER BY created_at DESC") { rs, _ ->
+    fun tokens(): List<Map<String, Any?>> = jdbc.query("""
+        SELECT t.id,t.name,t.permissions::text,t.project_ids::text,t.created_at,t.expires_at,t.last_used_at,t.revoked_at,
+            (SELECT jsonb_agg(s.name ORDER BY s.name) FROM mcp_secret_grants g
+                JOIN personal_secrets s ON s.id=g.secret_id WHERE g.token_id=t.id)::text AS secret_names
+        FROM mcp_tokens t ORDER BY t.created_at DESC
+    """.trimIndent()) { rs, _ ->
         mapOf("id" to rs.getObject("id", UUID::class.java), "name" to rs.getString("name"), "permissions" to mapper.readTree(rs.getString("permissions")),
             "projectIds" to rs.getString("project_ids")?.let(mapper::readTree), "createdAt" to rs.getTimestamp("created_at").toInstant(),
-            "expiresAt" to rs.getTimestamp("expires_at")?.toInstant(), "lastUsedAt" to rs.getTimestamp("last_used_at")?.toInstant(), "revokedAt" to rs.getTimestamp("revoked_at")?.toInstant())
+            "expiresAt" to rs.getTimestamp("expires_at")?.toInstant(), "lastUsedAt" to rs.getTimestamp("last_used_at")?.toInstant(), "revokedAt" to rs.getTimestamp("revoked_at")?.toInstant(),
+            "secretNames" to (rs.getString("secret_names")?.let(mapper::readTree) ?: mapper.createArrayNode()))
     }
     fun create(input: NewMcpToken): Map<String, Any> {
         require(input.name.trim().length in 1..80 && input.name.none(Char::isISOControl))
-        require("READ" in input.permissions && input.permissions.all { it in setOf("READ", "RELEASE", "CONFIGURE") })
-        require("CONFIGURE" !in input.permissions || "RELEASE" in input.permissions) { "Настройка pipeline включает управление выпусками" }
-        require(input.expiresInDays in 0..365)
+        if (MCP_SECRET_READ in input.permissions) {
+            require(input.permissions == setOf(MCP_SECRET_READ) && input.projectIds == null)
+            require(input.secretIds.size in 1..100) { "Выберите от 1 до 100 личных секретов" }
+            require(input.expiresInDays in 1..365) { "Укажите срок действия ключа для чтения секретов" }
+        } else {
+            require(input.secretIds.isEmpty())
+            require("READ" in input.permissions && input.permissions.all { it in setOf("READ", "RELEASE", "CONFIGURE") })
+            require("CONFIGURE" !in input.permissions || "RELEASE" in input.permissions) { "Настройка pipeline включает управление выпусками" }
+            require(input.expiresInDays in 0..365)
+        }
         input.projectIds?.let { ids ->
             require(ids.size in 1..100)
             require(ids.all { jdbc.queryForObject("SELECT count(*) FROM projects WHERE id=?", Int::class.java, it) == 1 })
@@ -46,7 +66,16 @@ class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val secret = "ihm_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         val expiry = input.expiresInDays.takeIf { it > 0 }?.let { Instant.now().plusSeconds(it * 86400L) }
-        jdbc.update("INSERT INTO mcp_tokens(id,name,token_hash,permissions,project_ids,expires_at) VALUES (?,?,?,?::jsonb,?::jsonb,?)", id, input.name.trim(), mcpHash(secret), mapper.writeValueAsString(input.permissions.sorted()), input.projectIds?.let(mapper::writeValueAsString), expiry?.let(java.sql.Timestamp::from))
+        tx.executeWithoutResult {
+            jdbc.update("INSERT INTO mcp_tokens(id,name,token_hash,permissions,project_ids,expires_at) VALUES (?,?,?,?::jsonb,?::jsonb,?)", id, input.name.trim(), mcpHash(secret), mapper.writeValueAsString(input.permissions.sorted()), input.projectIds?.let(mapper::writeValueAsString), expiry?.let(java.sql.Timestamp::from))
+            for (secretId in input.secretIds) {
+                val inserted = jdbc.update(
+                    "INSERT INTO mcp_secret_grants(token_id,secret_id) SELECT ?,id FROM personal_secrets WHERE id=? FOR KEY SHARE",
+                    id, secretId
+                )
+                if (inserted != 1) throw Conflict("Список личных секретов изменился. Обновите страницу")
+            }
+        }
         return mapOf("id" to id, "token" to secret, "name" to input.name.trim())
     }
     fun revoke(id: UUID) { if (jdbc.update("UPDATE mcp_tokens SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE id=?", id) != 1) throw MissingResource() }
@@ -76,7 +105,13 @@ class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
         node.isArray -> mapper.createArrayNode().also { sorted -> node.forEach { sorted.add(canonical(it)) } }
         else -> node
     }
-    fun audit(): List<Map<String, Any>> = jdbc.queryForList("SELECT r.request_id,r.tool,r.created_at,t.name AS client FROM mcp_requests r JOIN mcp_tokens t ON t.id=r.token_id ORDER BY r.created_at DESC LIMIT 50")
+    fun audit(): List<Map<String, Any>> = jdbc.queryForList("""
+        SELECT r.request_id,r.tool,r.created_at,t.name AS client,r.secret_name FROM (
+            SELECT token_id,request_id,tool,created_at,NULL::varchar AS secret_name FROM mcp_requests
+            UNION ALL
+            SELECT token_id,id,'hub_get_secret',created_at,secret_name FROM mcp_secret_reads
+        ) r JOIN mcp_tokens t ON t.id=r.token_id ORDER BY r.created_at DESC LIMIT 50
+    """.trimIndent())
 }
 
 @RestController
