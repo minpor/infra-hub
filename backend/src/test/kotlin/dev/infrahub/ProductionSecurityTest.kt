@@ -31,6 +31,17 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
         mvc.get("/api/projects") { header("Accept", "*/*") }.andExpect { status { isUnauthorized() } }
         mvc.get("/api/servers").andExpect { status { isUnauthorized() } }
         mvc.get("/api/session").andExpect { status { isUnauthorized() } }
+        mvc.get("/api/runner/metrics").andExpect { status { isUnauthorized() } }
+    }
+
+    @Test fun `owner can read bounded live runner history without caching`() {
+        mvc.get("/api/runner/metrics?minutes=5") { with(oauth2Login()) }.andExpect {
+            status { isOk() }
+            header { string("Cache-Control", "no-store") }
+            jsonPath("$.intervalSeconds") { value(3) }
+            jsonPath("$.samples") { isArray() }
+        }
+        mvc.get("/api/runner/metrics?minutes=600") { with(oauth2Login()) }.andExpect { status { isBadRequest() } }
     }
 
     @Test fun `owner session cannot substitute for worker credentials`() {
@@ -41,7 +52,7 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
     }
 
     @Test fun `server changes require CSRF even for a logged in user`() {
-        listOf("/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
+        listOf("/api/projects/${UUID.randomUUID()}/source-provider", "/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
             mvc.post(path) { with(oauth2Login()); contentType = org.springframework.http.MediaType.APPLICATION_JSON; content = "{}" }
                 .andExpect { status { isForbidden() } }
         }

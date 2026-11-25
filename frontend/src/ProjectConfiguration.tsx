@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { t, useLanguage } from './i18n'
 import { SourceFileEditor, NativeBuildEditor, type SourceDraft, type SavedSource } from './SourceFileEditor'
+import { deploymentScenario, type ScenarioApplication } from './scenarios'
 
 type SourceFile = { path: string; origin: 'REPOSITORY' | 'BUILDER' | 'DEPLOYER'; stage: string }
 type Configuration = { yaml: string | null; repositoryYaml: string | null; ref: string; files: SourceFile[]; command?: string | null; artifactPath?: string | null }
 type Source = { path: string; origin: string; content: string; sha256: string; sha: string | null; references: SourceFile[] }
-export type ConfigurationTarget = { id: string; application_id: string; ref: string; enabled: boolean; environment?: 'dev' | 'prod' | null; config_path?: string | null; name: string }
+export type ConfigurationTarget = { id: string; application_id: string; ref: string; enabled: boolean; environment?: 'dev' | 'prod' | null; config_path?: string | null; name: string; application?: ScenarioApplication }
 const sourceKey = (file: SourceFile) => `${file.origin}:${file.path}`
 
 function ConfigurationFiles({ target, onEditing }: { target: ConfigurationTarget; onEditing: (editing: boolean) => void }) {
@@ -114,7 +115,8 @@ export function ProjectConfiguration({ targets, loading, error, onRetry, onLaunc
   return <section className="project-configuration" aria-label={t('Настройки и скрипты')}>
     <div className="configuration-intro"><div><h3>{t('Что выполняется при деплое')}</h3><p className="muted">{t('Выберите сценарий. Слева — настройки, YAML и скрипты, справа — их полное содержимое.')}</p></div>{target && <button type="button" disabled={editing} onClick={() => onLaunch(target)}>{t('Перейти к запуску')} →</button>}</div>
     {loading ? <p className="configuration-loading" role="status">{t('Загружаем сценарии…')}</p> : error ? <p className="error" role="alert">{t(error)} <button className="text-button" type="button" onClick={onRetry}>{t('Повторить')}</button></p> : !target ? <div className="launch-empty"><strong>{t('Сценарии деплоя ещё не подключены')}</strong><p>{t('Подключите YAML в приложениях, чтобы смотреть и редактировать его здесь.')}</p><a href="#applications">{t('Подключить YAML')} →</a></div> : <>
-      <div className="configuration-target"><label>{t('Сценарий деплоя')}<select disabled={editing} value={target.id} onChange={e => setSelectedId(e.target.value)}>{ordered.map(p => <option key={p.id} value={p.id}>{p.environment?.toUpperCase() || t('Без окружения')} · {p.name} · {p.ref}</option>)}</select></label><span className="badge">{target.config_path ? t('YAML из репозитория') : t('Настройки Infra Hub')}</span></div>
+      <div className="configuration-target"><label>{t('Сценарий деплоя')}<select disabled={editing} value={target.id} onChange={e => setSelectedId(e.target.value)}>{ordered.map(p => <option key={p.id} value={p.id}>{t(deploymentScenario(p.application, p.config_path).label)} · {p.environment?.toUpperCase() || t('Без окружения')} · {p.name} · {p.ref}</option>)}</select></label><span className="badge">{target.config_path ? t('YAML из репозитория') : t('Настройки Infra Hub')}</span></div>
+      <div className="scenario-summary" aria-label={t('Выбранный сценарий')}><strong>{t(deploymentScenario(target.application, target.config_path).label)}</strong><p>{t(deploymentScenario(target.application, target.config_path).description)}</p></div>
       <ConfigurationFiles key={target.id} target={target} onEditing={value => { setEditing(value); onEditing(value) }}/>
     </>}
   </section>

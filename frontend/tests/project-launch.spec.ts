@@ -3,13 +3,13 @@ import { test, expect } from '@playwright/test'
 const project = { id: 'launch-project', name: 'Orbit', repositoryUrl: 'https://github.com/owner/orbit' }
 const apps = [
   { id: 'dev-web', projectId: project.id, serverId: 'dev-server', name: 'Orbit development' },
-  { id: 'prod-web', projectId: project.id, serverId: 'prod-server', name: 'Orbit production' },
-  { id: 'prod-mobile', projectId: project.id, serverId: 'prod-server', name: 'Android production' }
+  { id: 'prod-web', projectId: project.id, serverId: 'prod-server', name: 'Orbit production', kind: 'COMPOSE', configuration: { site: '/srv/orbit', webService: 'web' } },
+  { id: 'prod-mobile', projectId: project.id, serverId: 'prod-server', name: 'Android production', kind: 'ANDROID' }
 ]
 const pipelines = [
   { id: 'dev-pipeline', application_id: 'dev-web', ref: 'develop', environment: 'dev', enabled: false, config_path: '.infra-hub/dev.yaml' },
   { id: 'prod-pipeline', application_id: 'prod-web', ref: 'trunk', environment: 'prod', enabled: false },
-  { id: 'mobile-pipeline', application_id: 'prod-mobile', ref: 'trunk', environment: 'prod', enabled: true, config_path: '.infra-hub/android.yaml' }
+  { id: 'mobile-pipeline', application_id: 'prod-mobile', ref: 'trunk', environment: 'prod', enabled: true }
 ]
 
 test.beforeEach(async ({ page }) => {
@@ -31,17 +31,24 @@ test.beforeEach(async ({ page }) => {
 test('environment selects the matching branch and target and mismatched branches cannot deploy', async ({ page }) => {
   const launch = page.getByRole('region', { name: 'Project launch' })
   await expect(launch.getByRole('textbox', { name: 'Build command' })).not.toBeVisible()
+  await expect(launch).toContainText('This mode runs only the build command')
   await launch.getByRole('radio', { name: /DEV/ }).check()
   await expect(launch.getByRole('combobox', { name: 'Branch', exact: true })).toHaveValue('develop')
   await expect(launch.getByLabel('Run summary')).toContainText('Orbit development → dev-01')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('YAML pipeline')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('.infra-hub/dev.yaml')
   await launch.getByRole('combobox', { name: 'Branch', exact: true }).selectOption('feature/new-ui')
   await expect(launch.getByRole('button', { name: 'Build and release to DEV' })).toBeDisabled()
   await expect(launch).toContainText('No pipeline for this environment and branch yet')
   await launch.getByRole('radio', { name: /PROD/ }).check()
   await expect(launch.getByRole('combobox', { name: 'Branch', exact: true })).toHaveValue('trunk')
   await expect(launch.getByLabel('Run summary')).toContainText('Orbit production → prod-01')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('Web + backend')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('publish website')
   await launch.getByLabel('Application and pipeline').selectOption('mobile-pipeline')
   await expect(launch.getByLabel('Run summary')).toContainText('Android production → prod-01')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('Android')
+  await expect(launch.getByLabel('Selected pipeline')).toContainText('Build APK and AAB → sign on the server')
   await page.screenshot({ path: '../.local/checks/project-launch-desktop.png', fullPage: true })
   await page.getByLabel('Language / Язык').selectOption('ru')
   const russianLaunch = page.getByRole('region', { name: 'Запуск проекта' })
@@ -95,6 +102,7 @@ test('successful YAML release opens its exact build without enabling automation'
   const detail = page.getByRole('region', { name: 'Selected build' })
   await expect(detail).toContainText('owner/orbit · develop · aaaaaaaaaaaa')
   await expect(detail).toContainText('.infra-hub/dev.yaml')
+  await expect(detail.getByLabel('This build’s recipe')).toContainText('npm run build')
   expect(mutations.filter(url => url.includes('/pipelines/'))).toEqual([expect.stringContaining('/pipelines/dev-pipeline/release')])
 })
 
@@ -181,4 +189,27 @@ test('native settings show their complete YAML representation and the called bui
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: '../.local/checks/configuration-mobile.png', fullPage: true })
+})
+
+test('repository source saves after import and reports a failed switch without changing selection', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Settings & scripts' }).click()
+  const source = page.getByRole('combobox', { name: 'Repository source' })
+  await expect(source).toHaveValue('GITHUB')
+  await source.selectOption('INFRA_HUB')
+  await expect(page.getByText('Independent Git repository in Infra Hub.', { exact: false })).toBeVisible()
+  const payloads: unknown[] = []
+  await page.route('**/api/projects/launch-project/source-provider', async route => {
+    payloads.push(route.request().postDataJSON())
+    if (payloads.length === 1) await route.fulfill({ status: 502, json: { message: 'Import failed' } })
+    else await route.fulfill({ json: { ...project, sourceProvider: 'INFRA_HUB' } })
+  })
+  await page.getByRole('button', { name: 'Save source', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Import failed' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save source', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Repository source saved.' })).toBeVisible()
+  expect(payloads).toEqual([{ provider: 'INFRA_HUB', expectedProvider: 'GITHUB' }, { provider: 'INFRA_HUB', expectedProvider: 'GITHUB' }])
+  await source.selectOption('GITHUB')
+  await page.getByRole('button', { name: 'Save source', exact: true }).click()
+  await expect.poll(() => payloads.length).toBe(3)
+  expect(payloads[2]).toEqual({ provider: 'GITHUB', expectedProvider: 'INFRA_HUB' })
 })

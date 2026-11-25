@@ -1,6 +1,7 @@
 import { t, useLanguage } from './i18n'
 import { useEffect, useState } from 'react'
 import { api, type Project } from './api'
+import { RunnerLoad } from './RunnerLoad'
 
 type Settings = { cpus: number; memoryGiB: number; dependencyCacheEnabled: boolean; maxCpus: number; maxMemoryGiB: number; inherited: boolean }
 
@@ -22,6 +23,7 @@ export function Runner({ embedded = false }: { embedded?: boolean }) {
   }, [settingsPath])
   return <>
     {!embedded && <div className="page-heading"><div className="title"><p className="eyebrow">{t('РЕСУРСЫ СБОРКИ')}</p><h1>{t('Раннер')}</h1></div></div>}
+    <RunnerLoad/>
     <div className="panel runner-settings">
       <div className="panel-heading"><div><span className="eyebrow">{t('ПОД ВАШУ НАГРУЗКУ')}</span><h2>{t('Ресурсы и кэш сборки')}</h2><p className="muted">{t('Больше мощности для Android, меньше — для простых сервисов.')}</p></div></div>
       <div className="runner-scope"><label>{t('Настройки для')}<select value={projectId} disabled={busy} onChange={e => setProjectId(e.target.value)}><option value="">{t('Все проекты · по умолчанию')}</option>{projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}</select></label>{settings && <span className="badge">{projectId ? settings.inherited ? t('Наследует общие настройки') : t('Собственные настройки проекта') : t('Общие настройки')}</span>}</div>

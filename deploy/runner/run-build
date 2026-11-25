@@ -2,7 +2,8 @@
 set -eu
 # Fail closed if rootless cgroup delegation silently disabled resource limits.
 test "$(cat /sys/fs/cgroup/memory.max)" = "${HUB_EXPECTED_MEMORY_BYTES:?Missing trusted memory limit}"
-test "$(cat /sys/fs/cgroup/pids.max)" = 512
+# Updated builders also accept the previous worker's 512-PID contract during a drained upgrade.
+test "$(cat /sys/fs/cgroup/pids.max)" = "${HUB_EXPECTED_PIDS:-512}"
 awk -v expected="${HUB_EXPECTED_CPUS:?Missing trusted CPU limit}" '{exit !($1 / $2 == expected)}' /sys/fs/cgroup/cpu.max
 mkdir -p /work/home /work/repository
 python3 /opt/hub/proxy-bridge.py &

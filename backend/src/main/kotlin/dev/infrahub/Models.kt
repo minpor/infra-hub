@@ -5,7 +5,7 @@ import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
 
-data class Project(val id: UUID, val name: String, val repositoryUrl: String?, val createdAt: Instant)
+data class Project(val id: UUID, val name: String, val repositoryUrl: String?, val createdAt: Instant, val sourceProvider: String = "GITHUB", val repositorySshUrl: String? = null)
 data class NewProject(
     @field:NotBlank @field:Size(max = 80) val name: String,
     @field:Size(max = 240) val repositoryUrl: String? = null
@@ -16,7 +16,7 @@ data class NewBuild(
     @field:Size(max = 2000) val command: String = "sh ./gradlew --no-daemon build",
     @field:Size(max = 300) val artifactPath: String? = null
 )
-data class SourceSnapshot(val repository: String, val ref: String, val sha: String, val command: String, val artifactPath: String? = null, val yamlRecipe: YamlRecipe? = null)
+data class SourceSnapshot(val repository: String, val ref: String, val sha: String, val command: String, val artifactPath: String? = null, val yamlRecipe: YamlRecipe? = null, val sourceProvider: String = "GITHUB")
 enum class BuildStatus { QUEUED, RUNNING, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED }
 data class Build(
     val id: UUID,

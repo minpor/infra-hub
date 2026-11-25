@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.filter.OncePerRequestFilter
 import java.util.UUID
 
+data class SourceProviderChange(val provider: String, val expectedProvider: String)
+
 @Profile("!worker")
 @RestController
 @RequestMapping("/api")
@@ -24,9 +26,26 @@ class Api(private val store: QueueStore, private val environment: Environment, p
     @GetMapping("/health") fun health() = mapOf("status" to "UP", "mode" to if (environment.acceptsProfiles(Profiles.of("production"))) "PRODUCTION" else "LOCAL_DEVELOPMENT")
     @GetMapping("/overview") fun overview() = store.overview()
     @GetMapping("/projects") fun projects() = store.projects()
+    @GetMapping("/projects/{id}/repository")
+    fun repository(@PathVariable id: UUID): Map<String, String?> {
+        val project = store.project(id)
+        return mapOf("provider" to project.sourceProvider, "githubUrl" to project.repositoryUrl,
+            "sshUrl" to project.repositorySshUrl)
+    }
+    @PostMapping("/projects/{id}/source-provider")
+    fun sourceProvider(@PathVariable id: UUID, @RequestBody input: SourceProviderChange): Project {
+        require(input.provider in setOf("GITHUB", "INFRA_HUB"))
+        val project = store.project(id)
+        requireNotNull(project.repositoryUrl) { "Для выбора источника нужен репозиторий" }
+        if (project.sourceProvider != input.expectedProvider) throw Conflict("Источник изменился. Обновите проект перед сохранением.")
+        if (input.provider == "INFRA_HUB") github.prepare(project.repositoryUrl)
+        return store.sourceProvider(id, input.provider, input.expectedProvider)
+    }
     @GetMapping("/projects/{id}/branches")
-    fun branches(@PathVariable id: UUID, @RequestParam(defaultValue = "1") page: Int): RepositoryBranches =
-        github.branches(requireNotNull(store.project(id).repositoryUrl) { "A GitHub repository is required" }, page)
+    fun branches(@PathVariable id: UUID, @RequestParam(defaultValue = "1") page: Int): RepositoryBranches {
+        val project = store.project(id)
+        return github.branches(requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }, page, project.sourceProvider)
+    }
     @PostMapping("/projects") @ResponseStatus(HttpStatus.CREATED)
     fun createProject(@Valid @RequestBody input: NewProject) = store.createProject(input)
     @GetMapping("/builds") fun builds() = store.builds()
@@ -38,7 +57,7 @@ class Api(private val store: QueueStore, private val environment: Environment, p
         val artifact = input.artifactPath?.trim()?.takeIf { it.isNotEmpty() }
         artifact?.let { ImagePublisher.validateArtifactPath(it) }
         require(artifact == null || project.repositoryUrl != null) { "Для публикации нужен репозиторий" }
-        val source = project.repositoryUrl?.let { github.resolve(it, input.ref, input.command).copy(artifactPath = artifact) }
+        val source = project.repositoryUrl?.let { github.resolve(it, input.ref, input.command, project.sourceProvider).copy(artifactPath = artifact) }
         return store.enqueue(id, input.requestId, source)
     }
     @GetMapping("/builds/{id}") fun detail(@PathVariable id: UUID) = BuildDetail(store.get(id), store.steps(id))

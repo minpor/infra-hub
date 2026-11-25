@@ -29,7 +29,7 @@ export function SourceFileEditor({ pipelineId, branch, automated, initial, onClo
     let stopped = false
     setAccess(null); setAccessError('')
     api<NonNullable<typeof access>>(`/pipelines/${pipelineId}/source-access`).then(value => { if (!stopped) setAccess(value) })
-      .catch(() => { if (!stopped) setAccessError('Не удалось проверить право записи GitHub App.') })
+      .catch(() => { if (!stopped) setAccessError('Не удалось проверить право записи в репозиторий.') })
     return () => { stopped = true }
   }, [pipelineId, accessAttempt])
   useEffect(() => {
@@ -67,7 +67,7 @@ export function SourceFileEditor({ pipelineId, branch, automated, initial, onClo
       if (e.key === 'Tab') { e.preventDefault(); const input = e.currentTarget, start = input.selectionStart, end = input.selectionEnd; setContent(content.slice(0, start) + '  ' + content.slice(end)); setValidated(''); requestAnimationFrame(() => { input.selectionStart = input.selectionEnd = start + 2 }) }
     }}/></label>
     <div className="yaml-code-footer"><span>{new TextEncoder().encode(content).length.toLocaleString()} / 131,072 {t('байт')}</span><span>{branch}</span></div>
-    <p className="note">{t('Сохранение создаст коммит в указанной ветке GitHub. Скрипт станет частью репозитория; его вызов задаётся в команде сборки или YAML.')}{automated && <> <strong>{t('Автоматизация включена: новый коммит может запустить выпуск.')}</strong></>}</p>
+    <p className="note">{t('Сохранение создаст коммит в указанной ветке выбранного репозитория. Скрипт станет частью проекта; его вызов задаётся в команде сборки или YAML.')}{automated && <> <strong>{t('Автоматизация включена: новый коммит может запустить выпуск.')}</strong></>}</p>
     {validated === fingerprint && <p className="yaml-validation" role="status">{t('Файл готов к сохранению. YAML и JSON проверены на синтаксис; скрипты при проверке не выполняются.')}</p>}
     <div className="actions yaml-editor-actions"><button type="button" className="secondary" disabled={busy || !sha} onClick={() => void action(async () => { await api(`/pipelines/${pipelineId}/source/validate`, { path, content, create: initial.create }); setValidated(fingerprint) })}>{t('Проверить файл')}</button><button type="button" disabled={busy || !sha || !dirty || !canWrite || validated !== fingerprint} onClick={() => void action(async () => { const saved = await api<SavedSource>(`/pipelines/${pipelineId}/source/save`, { path, content, expectedSha: sha, create: initial.create }); onSaved(saved) })}>{busy ? t('Сохраняем…') : t(initial.create ? 'Создать в ветке {0}' : 'Сохранить в ветку {0}', [branch])}</button>{!sha && !busy && <button className="secondary" type="button" onClick={() => setAttempt(attempt + 1)}>{t('Повторить загрузку')}</button>}</div>
   </section>

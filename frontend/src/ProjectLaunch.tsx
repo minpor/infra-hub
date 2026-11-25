@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Build, type Project } from './api'
+import { RepositoryProvider } from './RepositoryProvider'
 import { BranchSelect } from './BranchSelect'
 import { t, useLanguage } from './i18n'
 import { YamlEditor } from './YamlEditor'
 import type { YamlPipeline } from './YamlDeployments'
 import { ProjectConfiguration } from './ProjectConfiguration'
+import { deploymentScenario, type ScenarioApplication } from './scenarios'
 
-type Application = { id: string; projectId: string; serverId: string; name: string; configuration?: Record<string, string> }
+type Application = ScenarioApplication & { id: string; projectId: string; serverId: string; name: string }
 type Server = { id: string; name: string }
 type Mode = 'build' | 'dev' | 'prod' | 'other'
 const environmentOf = (pipeline: YamlPipeline) => pipeline.environment || 'other'
@@ -48,6 +50,7 @@ export function ProjectLaunch({ project, previous, onClose, onStarted }: {
   const pipeline = matching.find(p => p.id === pipelineId) || matching[0]
   const app = apps.find(a => a.id === pipeline?.application_id)
   const server = servers.find(s => s.id === app?.serverId)
+  const scenario = deploymentScenario(app, pipeline?.config_path)
   function changeMode(next: Mode) {
     setMode(next); setError(''); setEditor(false)
     const first = pipelines.find(p => environmentOf(p) === next)
@@ -71,7 +74,7 @@ export function ProjectLaunch({ project, previous, onClose, onStarted }: {
   return <section className={`panel project-launch ${mode === 'prod' ? 'production-launch' : ''}`} aria-label={t('Запуск проекта')}>
     <div className="launch-heading"><div><span className="eyebrow">{t(tab === 'configuration' ? 'ПРОЕКТ' : 'НОВЫЙ ЗАПУСК')}</span><h2 ref={heading} tabIndex={-1}>{project.name}</h2><p className="muted">{project.repositoryUrl}</p></div><button type="button" className="secondary" disabled={busy || editor} onClick={onClose}>{t('Закрыть')}</button></div>
     <div className="project-tabs" role="tablist" aria-label={t('Раздел проекта')}><button type="button" role="tab" aria-selected={tab === 'configuration'} disabled={editor} onClick={() => setTab('configuration')}>{t('Настройки и скрипты')}</button><button type="button" role="tab" aria-selected={tab === 'launch'} disabled={editor} onClick={() => setTab('launch')}>{t('Запуск')}</button></div>
-    {tab === 'configuration' && <ProjectConfiguration targets={pipelines.map(p => ({ ...p, name: apps.find(a => a.id === p.application_id)?.name || p.id }))} loading={loading} error={loadError} onRetry={() => setAttempt(attempt + 1)} onEditing={setEditor} onLaunch={target => { changeMode((target.environment || 'other') as Mode); setRef(target.ref); setPipelineId(target.id); setTab('launch') }}/>}
+    {tab === 'configuration' && <><RepositoryProvider project={project} disabled={busy || editor} onChanged={() => setAttempt(value => value + 1)}/><ProjectConfiguration key={attempt} targets={pipelines.map(p => ({ ...p, name: apps.find(a => a.id === p.application_id)?.name || p.id, application: apps.find(a => a.id === p.application_id) }))} loading={loading} error={loadError} onRetry={() => setAttempt(attempt + 1)} onEditing={setEditor} onLaunch={target => { changeMode((target.environment || 'other') as Mode); setRef(target.ref); setPipelineId(target.id); setTab('launch') }}/></>}
     {tab === 'launch' && <form onSubmit={e => { e.preventDefault(); void launch() }}>
       <fieldset className="launch-modes" disabled={busy || editor}><legend>{t('Что запускаем?')}</legend>
         {(['build', 'dev', 'prod', ...(pipelines.some(p => !p.environment) ? ['other'] : [])] as Mode[]).map(value => <label key={value} className={`launch-mode ${mode === value ? 'selected' : ''}`}>
@@ -80,10 +83,10 @@ export function ProjectLaunch({ project, previous, onClose, onStarted }: {
           <span><strong>{value === 'build' ? t('Только сборка') : value === 'other' ? t('Без окружения') : value.toUpperCase()}</strong><small>{t(({ build: 'Проверить код и собрать артефакт', dev: 'Выпустить в тестовое окружение', prod: 'Выпустить в рабочее окружение', other: 'Сценарии без метки dev/prod' })[value])}</small></span>
         </label>)}
       </fieldset>
-      <div className="launch-fields"><BranchSelect projectId={project.id} value={ref} knownRefs={pipelines.map(p => p.ref)} allowDefault={mode === 'build'} disabled={busy || editor} onChange={next => { setRef(next); setPipelineId(''); setError('') }}/>
+      <div className="launch-fields"><BranchSelect key={attempt} projectId={project.id} value={ref} knownRefs={pipelines.map(p => p.ref)} allowDefault={mode === 'build'} disabled={busy || editor} onChange={next => { setRef(next); setPipelineId(''); setError('') }}/>
         {mode !== 'build' && <label>{t('Приложение и сценарий')}<select disabled={busy || editor || !matching.length || loading} value={pipeline?.id || ''} onChange={e => { setPipelineId(e.target.value); setError('') }}>
           {!matching.length && <option value="">{t('Нет сценария для выбранной ветки')}</option>}
-          {matching.map(p => <option key={p.id} value={p.id}>{apps.find(a => a.id === p.application_id)?.name} · {p.config_path || t('Настроенная сборка')}</option>)}
+          {matching.map(p => <option key={p.id} value={p.id}>{t(deploymentScenario(apps.find(a => a.id === p.application_id), p.config_path).label)} · {apps.find(a => a.id === p.application_id)?.name}{p.config_path ? ` · ${p.config_path}` : ''}</option>)}
         </select></label>}
       </div>
       {mode !== 'build' && loading && <p className="muted" role="status">{t('Загружаем сценарии…')}</p>}
@@ -93,6 +96,7 @@ export function ProjectLaunch({ project, previous, onClose, onStarted }: {
         <span className="summary-icon" aria-hidden="true">{mode === 'build' ? '◇' : '↗'}</span><div><strong>{mode === 'build' ? t('Сборка без выкладки') : `${app?.name} → ${server?.name || t('Сервер недоступен')}`}</strong><p>{ref === 'HEAD' ? t('Ветка по умолчанию') : ref} <span aria-hidden="true">→</span> {mode === 'build' ? t('Артефакт и логи сборки') : mode === 'other' ? t('Без окружения') : mode.toUpperCase()}</p></div>
         {mode !== 'build' && <span className={`badge ${pipeline?.enabled ? 'running' : ''}`}>{pipeline?.enabled ? t('Автоматизация включена') : t('Разовый выпуск')}</span>}
       </div>}
+      {mode === 'build' ? <p className="launch-hint">{t('Этот режим выполняет только команду сборки. Для выпуска Android или веба выберите окружение и сценарий приложения.')}</p> : pipeline && <div className="scenario-summary" aria-label={t('Выбранный сценарий')}><span className="eyebrow">{t('СЦЕНАРИЙ ДЕПЛОЯ')}</span><strong>{t(scenario.label)}</strong><p>{t(scenario.description)}</p>{pipeline.config_path && <code>{pipeline.config_path}</code>}</div>}
       {mode === 'prod' && pipeline && <p className="production-note">{t('Этот запуск обновит рабочее окружение после успешной сборки.')}</p>}
       {mode !== 'build' && pipeline && <p className="launch-hint">{t('Сборка → выкладка → проверка. Результат деплоя отслеживается в приложениях.')}</p>}
       <details className="launch-advanced"><summary>{t(mode === 'build' ? 'Настройки сборки' : 'Конфигурация сценария')}</summary><div>

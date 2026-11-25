@@ -53,7 +53,7 @@ def check_web():
 
 
 def check_backend():
-    subprocess.run(['sh','./gradlew','--no-daemon','--max-workers=4','build','shadowJar'],cwd=root/'backend',check=True)
+    subprocess.run(['sh','./gradlew','--no-daemon','build','shadowJar'],cwd=root/'backend',check=True)
 
 
 def timed_check(name, check):

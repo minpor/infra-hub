@@ -69,7 +69,7 @@ class PipelineService(private val jdbc: JdbcTemplate, private val tx: Transactio
         val app = deployments.application(p["application_id"] as UUID)
         if (p["config_path"] != null) return yamlSources.source(app.id, p["ref"] as String, p["config_path"] as String, p["id"] as UUID)
         val project = queue.project(app.projectId)
-        return github.resolve(requireNotNull(project.repositoryUrl), p["ref"] as String, p["command"] as String).copy(artifactPath = p["artifact_path"] as String)
+        return github.resolve(requireNotNull(project.repositoryUrl), p["ref"] as String, p["command"] as String, project.sourceProvider).copy(artifactPath = p["artifact_path"] as String)
     }
     private fun requestedRelease(id: UUID, requestId: UUID): Build? = jdbc.queryForList("SELECT pipeline_id,build_id FROM pipeline_release_requests WHERE request_id=?", requestId).firstOrNull()?.let {
         if (it["pipeline_id"] != id) throw Conflict("Request ID belongs to another pipeline")

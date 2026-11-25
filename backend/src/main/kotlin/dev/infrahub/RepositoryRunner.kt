@@ -3,13 +3,16 @@ package dev.infrahub
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
+import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 class RunnerFailure(message: String) : RuntimeException(message)
@@ -78,28 +81,43 @@ class RepositoryRunner(
         }
         start(0)
         store.recordRunner(build.id, worker, RunnerExecution(resources.cpus, resources.memoryGiB, if (cacheEnabled) "PENDING" else "DISABLED", cacheVolume))
-        log(0, "${source.repository} @ ${source.sha}\n")
+        log(0, "Источник: ${if (source.sourceProvider == "INFRA_HUB") "Infra Hub" else "GitHub"} · ${source.repository} @ ${source.sha}\n")
+        val sourceTimeout = Duration.ofSeconds(100)
         val request = HttpRequest.newBuilder(URI.create("${apiUrl.trimEnd('/')}/internal/builds/${build.id}/source"))
-            .timeout(Duration.ofSeconds(100)).header("X-Worker-Id", worker.toString()).header("X-Worker-Secret", secret).GET().build()
+            .timeout(sourceTimeout).header("X-Worker-Id", worker.toString()).header("X-Worker-Secret", secret).GET().build()
+        val deadline = System.nanoTime() + sourceTimeout.toNanos()
         val download = client.sendAsync(request, limitedBody(32 * 1024 * 1024))
         try {
-            while (!download.isDone) { checkLease(); Thread.sleep(250) }
-            val response = download.get()
-            if (response.statusCode() != 200) throw RunnerFailure("Не удалось получить исходники (HTTP ${response.statusCode()}). Проверьте доступ GitHub App и связь worker с API.")
+            while (!download.isDone) {
+                checkLease()
+                if (System.nanoTime() >= deadline) throw RunnerFailure("API Infra Hub не передал архив исходников вовремя.")
+                Thread.sleep(250)
+            }
+            val response = try { download.get() } catch (error: ExecutionException) {
+                when (val cause = error.cause) {
+                    is HttpTimeoutException -> throw RunnerFailure("API Infra Hub не передал архив исходников вовремя.")
+                    is RepositoryFailure -> throw RunnerFailure(requireNotNull(cause.message))
+                    is IOException -> throw RunnerFailure("Соединение с API Infra Hub прервалось при получении исходников.")
+                    else -> throw error
+                }
+            }
+            if (response.statusCode() == 504) throw RunnerFailure("GitHub не завершил передачу архива исходников вовремя после двух попыток.")
+            if (response.statusCode() != 200) throw RunnerFailure("Не удалось получить исходники (HTTP ${response.statusCode()}). Проверьте выбранный источник репозитория и связь worker с API.")
             checkLease()
             Files.write(directory.resolve("source.tar.gz"), response.body())
         } finally { download.cancel(true) }
         // Only a project-scoped dependency volume persists. No host paths, secrets, Docker socket or direct network.
         val create = docker + listOf("create", "--name", name, "--label", "$jobLabel=${build.id}",
             "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--user", "10001:10001", "--cpus", resources.cpus.toString(), "--memory", "${resources.memoryGiB}g", "--memory-swap", "${resources.memoryGiB}g", "--pids-limit", "512",
+            "--user", "10001:10001", "--cpus", resources.cpus.toString(), "--memory", "${resources.memoryGiB}g", "--memory-swap", "${resources.memoryGiB}g", "--pids-limit", RunnerDiagnostics.PIDS_LIMIT.toString(),
             "--ulimit", "nofile=4096:4096", "--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=2",
             "--tmpfs", "/work:rw,exec,nosuid,nodev,size=4g,uid=10001,gid=10001,mode=700",
             "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=512m,mode=1777",
             "--mount", "type=volume,src=infra-hub-dependency-proxy,dst=/proxy,readonly") +
             (if (cacheVolume != null) listOf("--mount", "type=volume,src=$cacheVolume,dst=/cache") else emptyList()) + listOf(
             "--workdir", "/work", "--env", "HOME=/work/home", "--env", "HUB_DEPENDENCY_CACHE=${if (cacheEnabled) "1" else "0"}",
-            "--env", "HUB_EXPECTED_MEMORY_BYTES=${resources.memoryBytes}", "--env", "HUB_EXPECTED_CPUS=${resources.cpus}", builderImage,
+            "--env", "HUB_EXPECTED_MEMORY_BYTES=${resources.memoryBytes}", "--env", "HUB_EXPECTED_CPUS=${resources.cpus}",
+            "--env", "HUB_EXPECTED_PIDS=${RunnerDiagnostics.PIDS_LIMIT}", builderImage,
             "timeout", "--kill-after=5s", "2760s", "sleep", "infinity")
         try {
             checkLease()
@@ -120,14 +138,25 @@ class RepositoryRunner(
             if (executor.runInput(docker + listOf("exec", "-i", name, "sh", "-c", "cat > /work/source.tar.gz"), directory, 30, directory.resolve("source.tar.gz"), ::heartbeat, { log(0, it) }) != 0) throw RunnerFailure("Не удалось передать исходники в контейнер.")
             store.completeStep(build.id, worker, 0, 0)
             start(1)
-            log(1, "Лимиты: ${resources.cpus} CPU · ${resources.memoryGiB} GiB RAM · 512 процессов · 40 минут\n$ ${source.command}\n")
+            log(1, "Лимиты: ${resources.cpus} CPU · ${resources.memoryGiB} GiB RAM · ${RunnerDiagnostics.PIDS_LIMIT} процессов/потоков · 40 минут\n$ ${source.command}\n")
             val code = executor.run(docker + listOf("exec", "--env", "HUB_COMMIT_SHA=${source.sha}", "--env", "CHROME_BIN=/usr/bin/chromium", name, "/opt/hub/run-build", source.command), directory, 2400, ::heartbeat) { log(1, it) }
+            val diagnostics = try {
+                RunnerDiagnostics.parse(control("exec", name, "python3", "-c", RunnerDiagnostics.command))
+            } catch (_: RunnerFailure) {
+                // A killed container cannot exec a probe; Docker retains its terminal OOM state.
+                try {
+                    if (control("inspect", "--format", "{{.State.OOMKilled}}", name) == "true")
+                        RunnerDiagnostics.parse("memory.events.oom_kill=1") else null
+                } catch (_: RunnerFailure) { null }
+            }
+            log(1, diagnostics?.summary() ?: "Статистика ресурсов контейнера недоступна.\n")
             store.completeStep(build.id, worker, 1, code)
             if (code == 0 && source.artifactPath != null) publisher.publish(build, worker, name, directory, docker, executor)
             // Cleanup is part of success: don't publish a terminal result while a container can still execute.
             control("rm", "-f", name)
             store.finish(build.id, worker, if (code == 0) BuildStatus.SUCCEEDED else BuildStatus.FAILED,
-                if (code == 0) (if (source.artifactPath != null) "Образ опубликован для ${source.sha.take(12)}." else "Сборка и тесты завершены для ${source.sha.take(12)}.") else "Сборка завершилась с кодом $code. Подробности в журнале.")
+                if (code == 0) (if (source.artifactPath != null) "Образ опубликован для ${source.sha.take(12)}." else "Сборка и тесты завершены для ${source.sha.take(12)}.")
+                else diagnostics?.limitMessage ?: "Сборка завершилась с кодом $code. Подробности в журнале.")
         } finally {
             // Also handles cancellation, lost database connection and a killed Docker CLI.
             val existing = control("ps", "-aq", "--filter", "name=^/$name$")

@@ -1,5 +1,14 @@
 import { test, expect } from '@playwright/test'
 
+test.beforeEach(async ({ page }) => {
+  for (const endpoint of ['builds', 'deployments', 'pipelines', 'servers', 'applications', 'projects']) {
+    await page.route(`**/api/${endpoint}`, route => route.fulfill({ json: [] }))
+  }
+  await page.route('**/api/session', route => route.fulfill({ json: { login: 'owner' } }))
+  await page.route('**/api/csrf', route => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/api/overview', route => route.fulfill({ json: { projects: 1, running: 0, queued: 0, buildMillis: 0, deploymentMillis: 0 } }))
+})
+
 test('attach two YAML files, preview exact SHA and explicitly release a paused binding', async ({ page }) => {
   const app = { id: 'app-yaml', projectId: 'project-yaml', serverId: 'server-yaml', name: 'Generic app', kind: 'SCRIPT', configuration: {}, environmentKeys: [], currentDeployment: null }
   let pipelines: object[] = []

@@ -19,7 +19,7 @@ class YamlSources(private val github: GitHub, private val queue: QueueStore, pri
         parser.path(path)
         val app = apps.application(applicationId)
         val project = queue.project(app.projectId)
-        val source = github.resolve(requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }, ref, ":")
+        val source = github.resolve(requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }, ref, ":", project.sourceProvider)
         val bytes = github.file(source, path)
         require(bytes.size <= 65536) { "Deployment YAML is limited to 64 KiB" }
         val yaml = bytes.decodeToString(throwOnInvalidSequence = true)
@@ -36,7 +36,7 @@ class YamlSources(private val github: GitHub, private val queue: QueueStore, pri
     fun document(input: YamlPreviewRequest): YamlDocument {
         parser.path(input.path)
         val project = queue.project(apps.application(input.applicationId).projectId)
-        val source = github.resolve(requireNotNull(project.repositoryUrl), input.ref, ":")
+        val source = github.resolve(requireNotNull(project.repositoryUrl), input.ref, ":", project.sourceProvider)
         val bytes = github.file(source, input.path)
         require(bytes.size <= 65536) { "Deployment YAML is limited to 64 KiB" }
         val yaml = bytes.decodeToString(throwOnInvalidSequence = true)
@@ -52,7 +52,7 @@ class YamlSources(private val github: GitHub, private val queue: QueueStore, pri
         require(input.ref != "HEAD" && !input.ref.matches(Regex("[0-9a-fA-F]{40}"))) { "Для сохранения выберите имя ветки, а не тег или SHA." }
         require(input.expectedSha.matches(Regex("[0-9a-f]{40}")))
         val project = queue.project(apps.application(input.applicationId).projectId)
-        val source = github.resolve(requireNotNull(project.repositoryUrl), input.ref, ":")
+        val source = github.resolve(requireNotNull(project.repositoryUrl), input.ref, ":", project.sourceProvider)
         if (source.sha != input.expectedSha) throw Conflict("Ветка изменилась. Загрузите YAML заново; ваши правки остаются в редакторе.")
         val sha = github.saveYaml(source, input.path, input.yaml)
         return YamlDocument(sha, input.path, parser.hash(input.yaml), input.yaml)

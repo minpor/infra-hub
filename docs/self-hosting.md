@@ -166,7 +166,7 @@ docker compose -f compose.yaml -f compose.runner.yaml logs --tail=100 api worker
 ```
 
 - Stop safely: pause pipelines, wait for active work to finish or cancel it, then `docker compose ... stop`. Do not delete volumes during routine shutdown.
-- Back up: PostgreSQL, SSH volume, `.env`, GitHub App key, registry data, artifacts and target receipt/configuration directories. Keep encrypted copies off this host. A hub backup does not include application databases or uploads on other servers.
+- Back up: PostgreSQL, SSH volume, `.env`, GitHub App key, registry data, artifacts, the source_repositories volume (if enabled), and target receipt/configuration directories. Keep encrypted copies off this host. A hub backup does not include application databases or uploads on other servers.
 - Upgrade: record the current commit and tag old API/web/worker/deployer/builder images; pause automatic pipelines and drain work; take a database dump and volume/configuration backups; update the checkout; run `scripts/prepare-release.sh`; build API/web first, then worker/deployer, and recreate services. Migrations apply on startup; do not edit previously applied migration SQL.
 - Verify: health, owner login, unauthorized API rejection, database migrations, example build and a disposable deployment. Unpause pipelines only after verification.
 - Roll back: use compatible saved image versions and configuration. Returning to older application images does not reverse a schema migration; if schema rollback is necessary, restore a tested backup during a maintenance window.

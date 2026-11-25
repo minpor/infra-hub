@@ -29,7 +29,9 @@ class WorkerSources(
         }
         if (!store.ownsLease(id, worker)) throw ResponseStatusException(HttpStatus.FORBIDDEN)
         val source = store.get(id).source ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
-        val archive = github.archive(source)
+        val archive = try { github.archive(source) } catch (error: GitHubArchiveTimeout) {
+            throw ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, error.message)
+        }
         if (!store.ownsLease(id, worker)) throw ResponseStatusException(HttpStatus.FORBIDDEN)
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
             .contentType(MediaType.APPLICATION_OCTET_STREAM).body(archive)

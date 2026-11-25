@@ -77,8 +77,8 @@ class PipelineConfigurationService(
                 require(sha == null || sha.matches(Regex("[a-f0-9]{40}"))) { "Invalid source SHA" }
                 val project = queue.project(app.projectId)
                 val url = requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }
-                val source = if (sha == null) github.resolve(url, p["ref"] as String, ":")
-                    else SourceSnapshot(GitHub.repositoryName(url), p["ref"] as String, sha, ":")
+                val source = if (sha == null) github.resolve(url, p["ref"] as String, ":", project.sourceProvider)
+                    else SourceSnapshot(GitHub.repositoryName(url), p["ref"] as String, sha, ":", sourceProvider = project.sourceProvider)
                 selectedSha = source.sha
                 val bytes = github.file(source, path)
                 require(bytes.size <= 128 * 1024) { "Source preview is limited to 128 KiB" }

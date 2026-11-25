@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
@@ -20,7 +22,10 @@ import java.time.Instant
 import java.util.Base64
 import java.nio.ByteBuffer
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 fun limitedBody(limit: Int): HttpResponse.BodyHandler<ByteArray> = HttpResponse.BodyHandler {
     val delegate = HttpResponse.BodySubscribers.ofByteArray()
@@ -39,7 +44,24 @@ fun limitedBody(limit: Int): HttpResponse.BodyHandler<ByteArray> = HttpResponse.
     }
 }
 
-class RepositoryFailure(message: String) : RuntimeException(message)
+open class RepositoryFailure(message: String) : RuntimeException(message)
+class GitHubArchiveTimeout : RepositoryFailure("GitHub не завершил передачу архива исходников вовремя.")
+
+internal fun <T> HttpClient.sendWithin(
+    request: HttpRequest, handler: HttpResponse.BodyHandler<T>, timeout: Duration
+): HttpResponse<T> {
+    // On Java 21 the request timer can stop once response headers arrive.
+    val response = sendAsync(request, handler)
+    try {
+        return response.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        throw HttpTimeoutException("HTTP response did not complete before the deadline")
+    } catch (error: ExecutionException) {
+        throw (error.cause ?: error)
+    } finally {
+        response.cancel(true)
+    }
+}
 data class RepositoryBranch(val name: String, val sha: String)
 data class RepositoryBranches(val defaultBranch: String, val branches: List<RepositoryBranch>, val hasMore: Boolean)
 data class RepositoryWriteAccess(val contentsWrite: Boolean, val workflowsWrite: Boolean, val settingsUrl: String, val appName: String)
@@ -59,15 +81,37 @@ class GitHubHttp {
             .header("Accept", "application/vnd.github+json").header("User-Agent", "Infra-Hub")
         if (token != null) builder.header("Authorization", "Bearer $token")
         if (body != null) builder.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(body))
-        // ofByteArray honours the request timeout through the entire response; the subscriber also bounds memory.
-        val response = try { client.send(builder.build(), limitedBody(limit)) }
-        catch (error: Exception) { throw RepositoryFailure("Не удалось связаться с GitHub или получить ответ допустимого размера. Повторите запрос позже.") }
+        val response = try {
+            client.sendWithin(builder.build(), limitedBody(limit), Duration.ofSeconds(90))
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+        } catch (error: IOException) {
+            throw RepositoryFailure("Не удалось связаться с GitHub. Повторите запрос позже.")
+        }
         if (response.statusCode() == 302) {
             require(uri.host == "api.github.com" && method == "GET")
             val target = URI.create(response.headers().firstValue("Location").orElseThrow())
             require(target.scheme == "https" && target.host == "codeload.github.com" && target.port == -1 && target.userInfo == null)
             // Signed archive redirect is a credential: never log it or forward the Authorization header.
-            return get(target, limit = limit)
+            return downloadArchive(target, limit)
+        }
+        return response.statusCode() to response.body()
+    }
+
+    private fun downloadArchive(uri: URI, limit: Int): Pair<Int, ByteArray> {
+        val timeout = Duration.ofSeconds(35)
+        val request = HttpRequest.newBuilder(uri).timeout(timeout).header("User-Agent", "Infra-Hub").GET().build()
+        fun fetch() = client.sendWithin(request, limitedBody(limit), timeout)
+        val response = try {
+            try { fetch() } catch (_: IOException) { fetch() }
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+        } catch (_: HttpTimeoutException) {
+            throw GitHubArchiveTimeout()
+        } catch (_: IOException) {
+            throw RepositoryFailure("Не удалось скачать архив с GitHub после двух попыток.")
         }
         return response.statusCode() to response.body()
     }
@@ -80,7 +124,8 @@ class GitHub(
     private val json: ObjectMapper,
     @param:Value("\${hub.github-app-id:}") private val appId: String,
     @param:Value("\${hub.github-app-key-file:}") private val keyFile: String,
-    @param:Value("\${hub.github-installation-id:}") private val installationId: String
+    @param:Value("\${hub.github-installation-id:}") private val installationId: String,
+    private val repositories: HubRepositories? = null
 ) {
     fun configured() = appId.isNotBlank() && keyFile.isNotBlank() && installationId.isNotBlank()
 
@@ -128,9 +173,11 @@ class GitHub(
             json.writeValueAsString(mapOf("repositories" to listOf(repository.substringAfter('/')), "permissions" to permissions)))["token"].asText()
     }
 
-    fun branches(url: String, page: Int): RepositoryBranches {
+    fun branches(url: String, page: Int, provider: String = "GITHUB"): RepositoryBranches {
         require(page in 1..1000) { "Invalid branch page" }
         val repository = repositoryName(url)
+        if (provider == "INFRA_HUB") return hub().branches(repository, page)
+        require(provider == "GITHUB")
         val access = token(repository)
         val metadata = request("/repos/$repository", access)
         val nodes = request("/repos/$repository/branches?per_page=100&page=$page", access)
@@ -144,7 +191,9 @@ class GitHub(
         return RepositoryBranches(metadata.path("default_branch").asText(), branches, branches.size == 100)
     }
 
-    fun writeAccess(url: String): RepositoryWriteAccess {
+    fun writeAccess(url: String, provider: String = "GITHUB"): RepositoryWriteAccess {
+        if (provider == "INFRA_HUB") return RepositoryWriteAccess(true, true, "", "Infra Hub")
+        require(provider == "GITHUB")
         if (!configured()) return RepositoryWriteAccess(false, false, "https://github.com/settings/apps", "GitHub App")
         val repository = repositoryName(url)
         val access = jwt()
@@ -157,10 +206,22 @@ class GitHub(
             installation.path("permissions").path("workflows").asText() == "write", "https://github.com/settings/apps/$slug/permissions", app.path("name").asText())
     }
 
-    fun resolve(url: String, ref: String, command: String): SourceSnapshot {
+    private fun hub() = repositories ?: throw RepositoryFailure("Хранилище репозиториев Infra Hub не настроено.")
+
+    fun prepare(url: String) {
+        val repository = repositoryName(url)
+        if (hub().exists(repository)) return
+        val token = token(repository)
+        val defaultBranch = request("/repos/$repository", token)["default_branch"].asText()
+        hub().import(repository, token, defaultBranch)
+    }
+
+    fun resolve(url: String, ref: String, command: String, provider: String = "GITHUB"): SourceSnapshot {
         val repository = repositoryName(url)
         require(ref.isNotBlank() && ref.length <= 200 && !ref.any { it.isISOControl() }) { "Укажите ветку, тег или SHA" }
         require(command.isNotBlank() && command.length <= 2000 && !command.contains('\u0000')) { "Укажите команду сборки (до 2000 символов)" }
+        if (provider == "INFRA_HUB") return hub().resolve(repository, ref, command)
+        require(provider == "GITHUB")
         val token = token(repository)
         val metadata = request("/repos/$repository", token)
         val selected = if (ref == "HEAD") metadata["default_branch"].asText() else ref
@@ -170,6 +231,8 @@ class GitHub(
     }
 
     fun file(source: SourceSnapshot, path: String): ByteArray {
+        if (source.sourceProvider == "INFRA_HUB") return hub().file(source, path)
+        require(source.sourceProvider == "GITHUB")
         require(path.matches(Regex("[A-Za-z0-9_./-]+")) && ".." !in path)
         val node = request("/repos/${source.repository}/contents/$path?ref=${source.sha}", token(source.repository))
         require(node["encoding"].asText() == "base64")
@@ -183,6 +246,8 @@ class GitHub(
     }
 
     fun sourceFiles(source: SourceSnapshot): Pair<List<String>, Boolean> {
+        if (source.sourceProvider == "INFRA_HUB") return hub().sourceFiles(source)
+        require(source.sourceProvider == "GITHUB")
         val node = request("/repos/${source.repository}/git/trees/${source.sha}?recursive=1", token(source.repository))
         val paths = node.path("tree").filter { it.path("type").asText() == "blob" && it.path("mode").asText() != "120000" }
             .map { it.path("path").asText() }.filter { runCatching { RepositorySourcePaths.validate(it) }.isSuccess }.sorted()
@@ -190,6 +255,8 @@ class GitHub(
     }
 
     fun saveFile(source: SourceSnapshot, path: String, content: String, create: Boolean = false): String {
+        if (source.sourceProvider == "INFRA_HUB") return hub().saveFile(source, path, content, create)
+        require(source.sourceProvider == "GITHUB")
         RepositorySourcePaths.validate(path)
         require(content.toByteArray().size <= 128 * 1024 && '\u0000' !in content) { "Source file is limited to 128 KiB" }
         require(source.ref != "HEAD" && !source.ref.matches(Regex("[a-fA-F0-9]{40}"))) { "Choose a branch name to save files" }
@@ -210,7 +277,9 @@ class GitHub(
         }
         val (status, bytes) = http.put(URI.create("https://api.github.com/repos/${source.repository}/contents/$path"), access, json.writeValueAsString(body))
         when (status) {
-            200, 201 -> return json.readTree(bytes).path("commit").path("sha").asText().also { require(it.matches(Regex("[0-9a-f]{40}"))) }
+            200, 201 -> return json.readTree(bytes).path("commit").path("sha").asText().also {
+                require(it.matches(Regex("[0-9a-f]{40}")))
+            }
             409 -> throw Conflict("Файл изменился. Загрузите YAML заново; ваши правки остаются в редакторе.")
             422 -> if (create) throw Conflict("Не удалось создать файл: он мог появиться в ветке. Обновите список; черновик сохранён в редакторе.") else throw RepositoryFailure("Не удалось сохранить файл. Проверьте права GitHub App Contents / Workflows и защиту ветки.")
             401, 403, 404 -> throw RepositoryFailure("Не удалось сохранить файл. Проверьте права GitHub App Contents / Workflows и защиту ветки.")
@@ -219,12 +288,16 @@ class GitHub(
     }
 
     fun directorySha(source: SourceSnapshot, path: String): String {
+        if (source.sourceProvider == "INFRA_HUB") return hub().directorySha(source, path)
+        require(source.sourceProvider == "GITHUB")
         require(path.matches(Regex("[A-Za-z0-9_-]+")))
         val tree = request("/repos/${source.repository}/git/trees/${source.sha}", token(source.repository))["tree"]
         return tree.first { it["path"].asText() == path && it["type"].asText() == "tree" }["sha"].asText()
     }
 
     fun archive(source: SourceSnapshot): ByteArray {
+        if (source.sourceProvider == "INFRA_HUB") return hub().archive(source)
+        require(source.sourceProvider == "GITHUB")
         val token = token(source.repository) // Revalidate access at execution time, including revocation.
         val (status, bytes) = http.get(URI.create("https://api.github.com/repos/${source.repository}/tarball/${source.sha}"), token, limit = 32 * 1024 * 1024)
         if (status != 200) throw RepositoryFailure("Не удалось получить исходники: проверьте доступ GitHub App к репозиторию (HTTP $status).")

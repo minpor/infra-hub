@@ -2,12 +2,15 @@
 services:
   api:
     environment:
+      HUB_REPOSITORY_DIRECTORY: /work/repositories
+      HUB_REPOSITORY_SSH_AUTHORITY: ${HUB_REPOSITORY_SSH_AUTHORITY:-}
       HUB_WORKER_SECRET: ${HUB_WORKER_SECRET:?At least 32 random characters}
       HUB_GITHUB_APP_ID: ${HUB_GITHUB_APP_ID:-}
       HUB_GITHUB_INSTALLATION_ID: ${HUB_GITHUB_INSTALLATION_ID:-}
       HUB_GITHUB_APP_KEY_FILE: /run/github-app/private-key.pem
     volumes:
       - ./github-app:/run/github-app:ro
+      - source_repositories:/work/repositories
   worker:
     image: infra-hub-worker:local
     build:
@@ -54,4 +57,5 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 volumes:
+  source_repositories:
   deployment_work:

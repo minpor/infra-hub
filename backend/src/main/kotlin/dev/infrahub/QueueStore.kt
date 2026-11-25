@@ -3,13 +3,16 @@ package dev.infrahub
 import com.fasterxml.jackson.databind.ObjectMapper
 
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.support.TransactionTemplate
 import java.sql.ResultSet
 import java.util.UUID
 
 @Repository
-class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper) {
+class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper,
+    @param:Value("\${hub.repository-ssh-authority:}") private val sshAuthority: String = ""
+) {
     fun overview(): Map<String, Long> = mapOf(
         "projects" to (jdbc.queryForObject("SELECT count(*) FROM projects", Long::class.java) ?: 0L),
         "running" to (jdbc.queryForObject("SELECT count(*) FROM builds WHERE status IN ('RUNNING', 'CANCEL_REQUESTED')", Long::class.java) ?: 0L),
@@ -24,13 +27,14 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         rs.getString("recipe"), BuildStatus.valueOf(rs.getString("status")),
         rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("started_at")?.toInstant(),
         rs.getTimestamp("finished_at")?.toInstant(), rs.getString("message"),
-        rs.getString("repository")?.let { SourceSnapshot(it, rs.getString("source_ref"), rs.getString("commit_sha"), rs.getString("build_command"), rs.getString("artifact_path"), rs.getString("yaml_recipe")?.let { yaml -> mapper.readValue(yaml, YamlRecipe::class.java) }) },
+        rs.getString("repository")?.let { SourceSnapshot(it, rs.getString("source_ref"), rs.getString("commit_sha"), rs.getString("build_command"), rs.getString("artifact_path"), rs.getString("yaml_recipe")?.let { yaml -> mapper.readValue(yaml, YamlRecipe::class.java) }, rs.getString("source_provider")) },
         rs.getString("image_reference")?.let { PublishedImage(it, rs.getString("artifact_sha256"), rs.getLong("artifact_size")) },
         rs.getString("runner_execution")?.let { mapper.readValue(it, RunnerExecution::class.java) }
     )
 
     fun projects(): List<Project> = jdbc.query("SELECT * FROM projects ORDER BY created_at DESC, id") { rs, _ ->
-        Project(rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("repository_url"), rs.getTimestamp("created_at").toInstant())
+        Project(rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("repository_url"), rs.getTimestamp("created_at").toInstant(), rs.getString("source_provider"),
+            rs.getString("repository_url")?.let { if (sshAuthority.isBlank()) null else "$sshAuthority:${GitHub.repositoryName(it)}.git" })
     }
 
     fun createProject(input: NewProject): Project {
@@ -40,6 +44,13 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         val id = UUID.randomUUID()
         jdbc.update("INSERT INTO projects(id, name, repository_url) VALUES (?, ?, ?)", id, name, url)
         return projects().first { it.id == id }
+    }
+
+    fun sourceProvider(id: UUID, provider: String, expected: String): Project {
+        require(provider in setOf("GITHUB", "INFRA_HUB"))
+        if (jdbc.update("UPDATE projects SET source_provider=? WHERE id=? AND source_provider=?", provider, id, expected) != 1)
+            throw Conflict("Источник изменился. Обновите проект перед сохранением.")
+        return project(id)
     }
 
     fun builds(): List<Build> = jdbc.query("SELECT * FROM builds ORDER BY created_at DESC, id LIMIT 100") { rs, _ -> build(rs) }
@@ -71,12 +82,12 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         val id = UUID.randomUUID()
         if (jdbc.queryForObject("SELECT count(*) FROM projects WHERE id = ?", Long::class.java, project) == 0L) throw MissingResource()
         val inserted = jdbc.update("""
-            INSERT INTO builds(id, project_id, request_id, recipe, repository, source_ref, commit_sha, build_command, artifact_path, yaml_recipe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+            INSERT INTO builds(id, project_id, request_id, recipe, repository, source_ref, commit_sha, build_command, artifact_path, yaml_recipe, source_provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
             ON CONFLICT (request_id) DO NOTHING
-        """.trimIndent(), id, project, request, if (source == null) "JAVA_EXAMPLE_V1" else "REPOSITORY_V1", source?.repository, source?.ref, source?.sha, source?.command, source?.artifactPath, source?.yamlRecipe?.let(mapper::writeValueAsString))
+        """.trimIndent(), id, project, request, if (source == null) "JAVA_EXAMPLE_V1" else "REPOSITORY_V1", source?.repository, source?.ref, source?.sha, source?.command, source?.artifactPath, source?.yamlRecipe?.let(mapper::writeValueAsString), source?.sourceProvider ?: "GITHUB")
         val result = jdbc.query("SELECT * FROM builds WHERE request_id = ?", { rs, _ -> build(rs) }, request).single()
         if (result.projectId != project) throw Conflict("Этот идентификатор запуска уже использован другим проектом")
-        if (inserted == 1) (if (source == null) listOf("Компиляция", "Тесты", "Упаковка JAR") else listOf("Исходники GitHub", "Сборка и тесты") + (if (source.artifactPath != null) listOf("Сохранение JAR", "Docker-образ", "Публикация образа") else emptyList())).forEachIndexed { index, name ->
+        if (inserted == 1) (if (source == null) listOf("Компиляция", "Тесты", "Упаковка JAR") else listOf(if (source.sourceProvider == "INFRA_HUB") "Исходники Infra Hub" else "Исходники GitHub", "Сборка и тесты") + (if (source.artifactPath != null) listOf("Сохранение JAR", "Docker-образ", "Публикация образа") else emptyList())).forEachIndexed { index, name ->
             jdbc.update("INSERT INTO build_steps(build_id, position, name) VALUES (?, ?, ?)", id, index, name)
         }
         result

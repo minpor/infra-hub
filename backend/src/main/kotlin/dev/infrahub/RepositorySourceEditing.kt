@@ -30,13 +30,13 @@ class RepositorySourceEditing(
     private fun snapshot(id: UUID): SourceSnapshot {
         val p = pipeline(id)
         val project = queue.project(apps.application(p["application_id"] as UUID).projectId)
-        return github.resolve(requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }, p["ref"] as String, ":")
+        return github.resolve(requireNotNull(project.repositoryUrl) { "A GitHub repository is required" }, p["ref"] as String, ":", project.sourceProvider)
     }
     fun base(id: UUID) = mapOf("sha" to snapshot(id).sha)
     fun access(id: UUID): RepositoryWriteAccess {
         val p = pipeline(id)
         val project = queue.project(apps.application(p["application_id"] as UUID).projectId)
-        return github.writeAccess(requireNotNull(project.repositoryUrl))
+        return github.writeAccess(requireNotNull(project.repositoryUrl), project.sourceProvider)
     }
     fun files(id: UUID): RepositoryFileList {
         val source = snapshot(id)
