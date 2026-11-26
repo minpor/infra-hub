@@ -11,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -88,6 +89,39 @@ class McpTest @Autowired constructor(private val mvc: MockMvc, private val mappe
             content = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
         }.andExpect { status { isAccepted() } }
         assertThat(rpc(secret, "not-a-method")["error"]["code"].asInt()).isEqualTo(-32601)
+    }
+    @Test fun `owner rotates only active MCP keys and preserves their access and history`() {
+        val issued = access.create(NewMcpToken("Release client", setOf("READ", "RELEASE"), setOf(project.id), expiresInDays = 30))
+        val id = issued["id"] as UUID
+        val oldSecret = issued["token"] as String
+        val args = mapOf("pipeline_id" to pipeline, "commit_sha" to "a".repeat(40), "request_id" to UUID.randomUUID())
+        val previousResult = call(oldSecret, "hub_ensure_release", args)
+        assertThat(previousResult["isError"].asBoolean()).isFalse()
+        val metadata = access.tokens().single()
+        val path = "/api/mcp-settings/tokens/$id/rotate"
+        mvc.post(path) { with(csrf()); header("Authorization", "Bearer $oldSecret") }.andExpect { status { isUnauthorized() } }
+        mvc.post(path) { with(oauth2Login()) }.andExpect { status { isForbidden() } }
+
+        val response = mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect {
+            status { isOk() }
+            header { string("Cache-Control", "no-store") }
+        }.andReturn().response
+        val replacement = mapper.readTree(response.contentAsByteArray)
+        val newSecret = replacement["token"].asText()
+        assertThat(newSecret).isNotEqualTo(oldSecret)
+        assertThat(replacement["id"].asText()).isEqualTo(id.toString())
+        assertThat(replacement["name"].asText()).isEqualTo("Release client")
+        assertThat(access.tokens().single()).isEqualTo(metadata)
+        mvc.post("/mcp") { header("Authorization", "Bearer $oldSecret") }.andExpect { status { isUnauthorized() } }
+        val catalog = call(newSecret, "hub_catalog")["structuredContent"]
+        assertThat(catalog["projects"].map { it["id"].asText() }).containsExactly(project.id.toString())
+        assertThat(call(newSecret, "hub_ensure_release", args)["structuredContent"]).isEqualTo(previousResult["structuredContent"])
+
+        jdbc.update("UPDATE mcp_tokens SET expires_at=clock_timestamp() WHERE id=?", id)
+        mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect { status { isConflict() } }
+        jdbc.update("UPDATE mcp_tokens SET expires_at=NULL WHERE id=?", id)
+        access.revoke(id)
+        mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect { status { isConflict() } }
     }
     @Test fun `configuration has capacity validation scoped permission and retry idempotency`() {
         val original = runner.resources()

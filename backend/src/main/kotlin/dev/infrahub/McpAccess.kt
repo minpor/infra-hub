@@ -71,8 +71,7 @@ class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
             require(ids.all { jdbc.queryForObject("SELECT count(*) FROM projects WHERE id=?", Int::class.java, it) == 1 })
         }
         val id = UUID.randomUUID()
-        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val secret = "ihm_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val secret = generateSecret()
         val expiry = days.takeIf { it > 0 }?.let { Instant.now().plusSeconds(it * 86400L) }
         tx.executeWithoutResult {
             jdbc.update(
@@ -89,6 +88,27 @@ class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
             }
         }
         return mapOf("id" to id, "token" to secret, "name" to name)
+    }
+
+    fun rotate(id: UUID): Map<String, Any> {
+        val previousHash = jdbc.query("SELECT token_hash FROM mcp_tokens WHERE id=?", { rs, _ -> rs.getString(1) }, id)
+            .singleOrNull() ?: throw MissingResource()
+        val secret = generateSecret()
+        val name = jdbc.query(
+            """
+                UPDATE mcp_tokens SET token_hash=?
+                WHERE id=? AND token_hash=? AND revoked_at IS NULL
+                    AND (expires_at IS NULL OR expires_at>clock_timestamp())
+                RETURNING name
+            """.trimIndent(),
+            { rs, _ -> rs.getString("name") }, mcpHash(secret), id, previousHash
+        ).singleOrNull() ?: throw Conflict("Ключ уже изменился или больше не активен. Обновите страницу")
+        return mapOf("id" to id, "token" to secret, "name" to name)
+    }
+
+    private fun generateSecret(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return "ihm_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
     fun rename(id: UUID, input: RenameMcpToken): Map<String, String> {
@@ -143,6 +163,8 @@ class McpAccess(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
 class McpSettingsApi(private val access: McpAccess, @param:Value("\${HUB_PUBLIC_URL:https://infra-hub.minpor.ru}") private val publicUrl: String) {
     @GetMapping fun get() = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(mapOf("url" to publicUrl.trimEnd('/') + "/mcp", "tokens" to access.tokens(), "audit" to access.audit()))
     @PostMapping("/tokens") fun create(@RequestBody input: NewMcpToken) = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(access.create(input))
+    @PostMapping("/tokens/{id}/rotate") fun rotate(@PathVariable id: UUID) =
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(access.rotate(id))
     @PostMapping("/tokens/{id}/rename") fun rename(@PathVariable id: UUID, @RequestBody input: RenameMcpToken) =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(access.rename(id, input))
     @PostMapping("/tokens/{id}/revoke") fun revoke(@PathVariable id: UUID): Map<String, Boolean> { access.revoke(id); return mapOf("revoked" to true) }

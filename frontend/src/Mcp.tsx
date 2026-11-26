@@ -1,5 +1,5 @@
 import { t, useLanguage, locale } from './i18n'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type Project } from './api'
 
 type Token = { id: string; name: string; permissions: string[]; projectIds: string[] | null; allPersonalSecrets?: boolean; secretNames?: string[]; createdAt: string; expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null }
@@ -20,13 +20,15 @@ export function Mcp() {
   const [selected, setSelected] = useState<string[]>([])
   const [accessType, setAccessType] = useState<AccessType>('combined')
   const [days, setDays] = useState(0)
-  const [created, setCreated] = useState<{id: string; token: string; secretsOnly: boolean} | null>(null)
+  const [created, setCreated] = useState<{id: string; token: string; secretsOnly: boolean; rotated: boolean} | null>(null)
+  const newKeyPanel = useRef<HTMLElement>(null)
   const [renaming, setRenaming] = useState<{id: string; name: string} | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   async function refresh() { const [value, list] = await Promise.all([api<Settings>('/mcp-settings'), api<Project[]>('/projects')]); setSettings(value); setProjects(list) }
   useEffect(() => { let stopped = false; Promise.all([api<Settings>('/mcp-settings'), api<Project[]>('/projects')]).then(([value, list]) => { if (!stopped) { setSettings(value); setProjects(list) } }).catch(e => { if (!stopped) setError((e as Error).message) }); return () => { stopped = true } }, [])
+  useEffect(() => { if (created?.rotated) newKeyPanel.current?.focus() }, [created])
   const secretsOnly = accessType === 'secrets'
   const readSecrets = accessType !== 'releases'
   async function renameToken() {
@@ -41,6 +43,17 @@ export function Mcp() {
       await refresh()
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
+  async function rotateToken(token: Token) {
+    if (!window.confirm(t('Заменить ключ для «{0}»? Старый ключ сразу перестанет работать. Обновите конфигурацию клиента после замены.', [token.name]))) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    if (created?.id === token.id) setCreated(null)
+    try {
+      const key = await api<{id: string; token: string}>(`/mcp-settings/tokens/${token.id}/rotate`, {})
+      setCreated({ ...key, secretsOnly: token.permissions.length === 1 && token.permissions.includes('SECRET_READ'), rotated: true })
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
   async function copy(value: string, label: string) { try { await navigator.clipboard.writeText(value); setMessage(label) } catch { setError("Не удалось скопировать. Разрешите доступ к буферу обмена в браузере.") } }
   const serverName = created?.secretsOnly ? 'infra_hub_secrets' : 'infra_hub'
   const config = (token: string) => JSON.stringify({ mcpServers: { [serverName]: { url: settings?.url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2)
@@ -53,7 +66,7 @@ export function Mcp() {
     </div></section>
     {error && <p role="alert" className="error">{t(error)}</p>}
     {message && <p role="status">{t(message)}</p>}
-    {created && <section className="panel server-card"><div className="panel-heading"><h2>{t("Ключ создан")}</h2></div><div className="server-body">
+    {created && <section className="panel server-card" ref={newKeyPanel} tabIndex={-1} aria-labelledby="mcp-new-key-heading"><div className="panel-heading"><h2 id="mcp-new-key-heading">{t(created.rotated ? 'Ключ заменён' : 'Ключ создан')}</h2></div><div className="server-body">
       <p>{t("Скопируйте ключ или готовую конфигурацию сейчас. После закрытия или обновления страницы ключ повторно не показывается.")}</p>
       <div className="actions"><button onClick={() => void copy(created.token, t("Ключ MCP скопирован"))}>{t("Скопировать ключ")}</button><button onClick={() => void copy(config(created.token), t('Конфигурация MCP скопирована'))}>{t('Скопировать JSON')}</button><button onClick={() => void copy(hermesConfig(created.token), t("Конфигурация Hermes скопирована"))}>{t("Скопировать для Hermes")}</button></div>
       <pre className="config-preview">{config('<MCP_TOKEN>')}</pre>
@@ -68,7 +81,7 @@ export function Mcp() {
           name: name.trim(), permissions: [...(secretsOnly ? [] : rights), ...(readSecrets ? ['SECRET_READ'] : [])],
           projectIds: secretsOnly || allProjects ? null : selected, expiresInDays: days,
         })
-        setCreated({ ...key, secretsOnly })
+        setCreated({ ...key, secretsOnly, rotated: false })
         await refresh()
       } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
     }}>
@@ -87,7 +100,8 @@ export function Mcp() {
       <button disabled={busy || !settings || !name.trim()}>{busy ? t("Создаём…") : t("Создать ключ")}</button>
     </form>
     <section className="panel server-card"><div className="panel-heading"><h2>{t("Ключи доступа")}</h2></div><div className="server-body">{settings?.tokens.length === 0 ? <p className="muted">{t('Ключей пока нет.')}</p> : settings?.tokens.map(token => {
-      const state = token.revokedAt ? t("Отозван") : token.expiresAt && new Date(token.expiresAt).getTime() <= Date.now() ? t("Истёк") : t("Активен")
+      const expired = token.expiresAt !== null && new Date(token.expiresAt).getTime() <= Date.now()
+      const state = token.revokedAt ? t("Отозван") : expired ? t("Истёк") : t("Активен")
       const projectRights = permissions.filter(([right]) => token.permissions.includes(right))
       return <article className="mcp-token" key={token.id}><div><strong>{token.name}</strong><span className="badge">{state}</span></div>
         {projectRights.length > 0 && <p className="muted">{projectRights.map(([, title]) => t(title)).join(' · ')} · {token.projectIds ? token.projectIds.map(id => projects.find(p => p.id === id)?.name || id).join(', ') : t("Все проекты")}</p>}
@@ -98,7 +112,10 @@ export function Mcp() {
           <div className="actions"><button disabled={busy || !renaming.name.trim()}>{t('Сохранить название')}</button><button type="button" className="secondary" disabled={busy} onClick={() => setRenaming(null)}>{t('Отмена')}</button></div>
         </form> : <div className="actions">
           <button className="secondary" disabled={busy} onClick={() => setRenaming({ id: token.id, name: token.name })}>{t('Изменить название')}</button>
-          {state === t("Активен") && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); setError(''); try { await api(`/mcp-settings/tokens/${token.id}/revoke`, {}); if (created?.id === token.id) setCreated(null); await refresh() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }}>{t("Отозвать ключ")} {token.name}</button>}
+          {!token.revokedAt && !expired && <>
+            <button className="secondary" disabled={busy} onClick={() => void rotateToken(token)}>{t('Заменить ключ')}</button>
+            <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); setError(''); try { await api(`/mcp-settings/tokens/${token.id}/revoke`, {}); if (created?.id === token.id) setCreated(null); await refresh() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }}>{t("Отозвать ключ")} {token.name}</button>
+          </>}
         </div>}
       </article>
     })}</div></section>

@@ -15,7 +15,9 @@ Example client settings (adapt to your client's schema):
 }
 ```
 
-Send the key in the Bearer header. Browser owner sessions do not authenticate MCP, and MCP keys do not authenticate browser `/api` routes. Key creation, renaming and revocation require the owner session and CSRF. Project restrictions apply to logs, artifacts and writes. CONFIGURE includes RELEASE and READ because configuration can enable deployment. A key can combine project permissions and `SECRET_READ`. The settings UI grants access to all existing and future personal secrets when this permission is selected.
+Send the key in the Bearer header. Browser owner sessions do not authenticate MCP, and MCP keys do not authenticate browser `/api` routes. Key creation, renaming, rotation and revocation require the owner session and CSRF. To rotate an active key, choose **Rotate key** and confirm in MCP settings. The previous key immediately stops authenticating new requests. Copy the replacement or client configuration from the result panel and update the client. Rotation preserves the client name, permissions, scopes, expiry and audit history.
+
+Project restrictions apply to logs, artifacts and writes. CONFIGURE includes RELEASE and READ because configuration can enable deployment. A key can combine project permissions and `SECRET_READ`. The settings UI grants access to all existing and future personal secrets when this permission is selected.
 
 ## Tools
 

@@ -191,7 +191,7 @@ test('runner CPU and memory limits persist and explain when changes apply', asyn
   await page.screenshot({ path: '../.local/checks/runner-mobile.png', fullPage: true })
 })
 
-test('MCP settings create a scoped key once, copy Hermes configuration and revoke access', async ({ page }) => {
+test('MCP settings create, rotate and revoke a scoped key, with one-time client configuration', async ({ page }) => {
   const project = { id: 'fixture-project', name: 'Fixture project' }
   let tokens: unknown[] = []
   const token = { id: 'token-fixture', name: 'Hermes', permissions: ['READ', 'RELEASE', 'CONFIGURE'], projectIds: [project.id], createdAt: new Date().toISOString(), expiresAt: null, lastUsedAt: null, revokedAt: null as string | null }
@@ -210,6 +210,13 @@ test('MCP settings create a scoped key once, copy Hermes configuration and revok
     token.name = 'Release client'
     await route.fulfill({ json: { name: token.name } })
   })
+  let rotations = 0
+  await page.route('**/api/mcp-settings/tokens/token-fixture/rotate', async route => {
+    rotations++
+    expect(route.request().method()).toBe('POST')
+    await route.fulfill({ json: { id: token.id, name: token.name, token: 'ihm_rotated_fixture' } })
+  })
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { (window as Window & { copied?: string }).copied = value } }, configurable: true }) })
   await page.goto('/#runner')
   await page.getByRole('link', { name: 'MCP', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'MCP для агентов' })).toBeVisible()
@@ -223,7 +230,6 @@ test('MCP settings create a scoped key once, copy Hermes configuration and revok
   await page.getByRole('checkbox', { name: project.name, exact: true }).check()
   await page.getByRole('button', { name: 'Создать ключ', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Ключ создан' })).toBeVisible()
-  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { (window as Window & { copied?: string }).copied = value } }, configurable: true }) })
   await page.getByRole('button', { name: 'Скопировать для Hermes' }).click()
   expect(await page.evaluate(() => (window as Window & { copied?: string }).copied)).toContain('Authorization: "Bearer ihm_test_only_not_a_real_credential"')
   await page.getByRole('button', { name: 'Готово, скрыть ключ' }).click()
@@ -234,9 +240,24 @@ test('MCP settings create a scoped key once, copy Hermes configuration and revok
   await page.getByLabel('Новое название клиента').fill('Release client')
   await page.getByRole('button', { name: 'Сохранить название' }).click()
   await expect(page.getByRole('button', { name: 'Отозвать ключ Release client' })).toBeVisible()
+  const rotate = page.getByRole('button', { name: 'Заменить ключ' })
+  await rotate.click()
+  expect(rotations).toBe(0)
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('Release client')
+    await dialog.accept()
+  })
+  await rotate.click()
+  await expect(page.getByRole('region', { name: 'Ключ заменён' })).toBeFocused()
+  await page.getByRole('button', { name: 'Скопировать JSON' }).click()
+  expect(await page.evaluate(() => (window as Window & { copied?: string }).copied)).toContain('Bearer ihm_rotated_fixture')
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Ключ заменён' })).toHaveCount(0)
+  expect(rotations).toBe(1)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../.local/checks/mcp-mobile.png', fullPage: true })
   await page.getByRole('button', { name: 'Отозвать ключ Release client' }).click()
   await expect(page.getByText('Отозван', { exact: true })).toBeVisible()
+  await expect(rotate).toHaveCount(0)
 })
