@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('owner saves, reveals and grants one personal secret through MCP settings', async ({ page }) => {
+test('owner renames a personal secret and issues a permanent combined key', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 })
   let items: {id: string; name: string; version: string; updatedAt: string}[] = []
   const value = 'fixture line one\nfixture line two'
@@ -23,6 +23,11 @@ test('owner saves, reveals and grants one personal secret through MCP settings',
       expect(request.headers()['x-xsrf-token']).toBe('fixture-csrf')
       return route.fulfill({ json: { name: 'FIXTURE_TOKEN', value } })
     }
+    if (path === '/api/personal-secrets/FIXTURE_TOKEN/rename') {
+      expect(request.postDataJSON()).toEqual({ name: 'RENAMED_TOKEN', version: 'fixture-version' })
+      items = [{ ...items[0], name: 'RENAMED_TOKEN', version: 'renamed-version' }]
+      return route.fulfill({ json: { configured: true, items } })
+    }
     if (path === '/api/mcp-settings') return route.fulfill({ json: { url: 'https://hub.example/mcp', tokens: [], audit: [] } })
     if (path === '/api/mcp-settings/tokens') {
       issuedGrant = request.postDataJSON()
@@ -42,14 +47,17 @@ test('owner saves, reveals and grants one personal secret through MCP settings',
   await expect(page.getByLabel('Secret value')).toHaveValue(value)
   await page.getByRole('button', { name: 'Hide value' }).click()
   await expect(page.getByLabel('Secret value')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await page.getByLabel('New variable name').fill('RENAMED_TOKEN')
+  await page.getByRole('button', { name: 'Save name' }).click()
+  await expect(page.getByText('RENAMED_TOKEN', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   await page.getByRole('link', { name: 'MCP', exact: true }).click()
-  await page.getByLabel('Access type').selectOption('secrets')
-  await expect(page.getByRole('button', { name: 'Create key' })).toBeDisabled()
-  await page.getByRole('checkbox', { name: 'FIXTURE_TOKEN' }).check()
-  await page.getByLabel('Expiry').selectOption('1')
+  await expect(page.getByLabel('Access type')).toHaveValue('combined')
+  await expect(page.getByLabel('Expiry')).toHaveValue('0')
+  await page.getByLabel('Client name', { exact: true }).fill('Deployment client')
   await page.getByRole('button', { name: 'Create key' }).click()
-  await expect(page.getByText('infra_hub_secrets:', { exact: false })).toBeVisible()
-  expect(issuedGrant).toEqual({ name: 'Hermes', permissions: ['SECRET_READ'], secretIds: ['fixture-id'], expiresInDays: 1 })
+  await expect(page.getByRole('button', { name: 'Copy JSON' })).toBeVisible()
+  expect(issuedGrant).toEqual({ name: 'Deployment client', permissions: ['READ', 'RELEASE', 'SECRET_READ'], projectIds: null, expiresInDays: 0 })
 })

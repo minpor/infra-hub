@@ -34,7 +34,8 @@ import java.util.UUID
 class PersonalSecretsTest @Autowired constructor(
     private val mvc: MockMvc,
     private val mapper: ObjectMapper,
-    private val jdbc: JdbcTemplate
+    private val jdbc: JdbcTemplate,
+    private val queue: QueueStore
 ) {
     companion object {
         private val key = Files.createTempFile("personal-secret-test", ".key").also {
@@ -103,8 +104,9 @@ class PersonalSecretsTest @Autowired constructor(
             assertThat(mcpRead(release["token"].asText(), first)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
 
             val grant = mapOf("name" to "Secret fixture", "permissions" to listOf("SECRET_READ"), "secretIds" to listOf(created["id"].asText()))
-            ownerPost(tokenPath, grant + ("permissions" to listOf("SECRET_READ", "READ")), expected = 400)
-            ownerPost(tokenPath, grant + ("expiresInDays" to 0), expected = 400)
+            ownerPost(tokenPath, grant + ("permissions" to listOf("SECRET_READ", "RELEASE")), expected = 400)
+            ownerPost(tokenPath, grant + ("secretIds" to emptyList<String>()), expected = 400)
+            ownerPost(tokenPath, grant + ("expiresInDays" to 366), expected = 400)
             ownerPost(tokenPath, grant + ("secretIds" to listOf(created["id"].asText(), UUID.randomUUID().toString())), expected = 409)
             assertThat(jdbc.queryForObject("SELECT count(*) FROM mcp_tokens WHERE name='Secret fixture'", Int::class.java)).isZero()
 
@@ -136,6 +138,61 @@ class PersonalSecretsTest @Autowired constructor(
         } finally {
             for (id in tokens) jdbc.update("DELETE FROM mcp_tokens WHERE id=?", id)
             jdbc.update("DELETE FROM personal_secrets WHERE name IN (?,?)", first, second)
+        }
+    }
+
+    @Test
+    fun `permanent combined key reads future renamed secrets and retains project restrictions`() {
+        check(jdbc.queryForObject("SELECT current_database()", String::class.java) == "infra_hub_test")
+        val base = "/api/personal-secrets"
+        val first = "MCP_COMBINED_FIRST"
+        val future = "MCP_COMBINED_FUTURE"
+        val renamed = "MCP_COMBINED_RENAMED"
+        val tokenPath = "/api/mcp-settings/tokens"
+        val tokens = mutableListOf<UUID>()
+        val project = queue.createProject(NewProject("Combined key project"))
+        val other = queue.createProject(NewProject("Hidden from combined key"))
+        try {
+            val original = ownerPost("$base/$first", mapOf("value" to "existing fixture"))["items"].single { it["name"].asText() == first }
+            val key = ownerPost(tokenPath, mapOf("name" to "Combined fixture", "permissions" to listOf("READ", "RELEASE", "SECRET_READ"), "projectIds" to listOf(project.id)))
+            val id = UUID.fromString(key["id"].asText()).also(tokens::add)
+            val token = key["token"].asText()
+            val scoped = ownerPost(tokenPath, mapOf("name" to "Scoped fixture", "permissions" to listOf("SECRET_READ"), "secretIds" to listOf(original["id"].asText())))
+            tokens += UUID.fromString(scoped["id"].asText())
+            val scopedToken = scoped["token"].asText()
+            val available = rpc(token, "tools/list")["result"]["tools"].map { it["name"].asText() }
+            assertThat(available).contains("hub_get_secret", "hub_ensure_release", "hub_catalog").doesNotContain("hub_configure_runner")
+            assertThat(rpc(token, "initialize")["result"]["instructions"].asText()).contains("hub_catalog", "hub_get_secret")
+            val catalog = rpc(token, "tools/call", mapOf("name" to "hub_catalog", "arguments" to emptyMap<String, Any>()))["result"]["structuredContent"]
+            assertThat(catalog["projects"].map { it["id"].asText() }).containsExactly(project.id.toString())
+            assertThat(mcpRead(token, first)["value"].asText()).isEqualTo("existing fixture")
+
+            ownerPost("$base/$future", mapOf("value" to "future fixture"))
+            assertThat(mcpRead(token, future)["value"].asText()).isEqualTo("future fixture")
+            val rename = mapOf("name" to renamed, "version" to original["version"].asText())
+            ownerPost("$base/$first/rename", rename + ("name" to future), expected = 409)
+            val renamedEntry = ownerPost("$base/$first/rename", rename)["items"].single { it["name"].asText() == renamed }
+            assertThat(renamedEntry["id"]).isEqualTo(original["id"])
+            assertThat(renamedEntry["version"]).isNotEqualTo(original["version"])
+            assertThat(mcpRead(token, first)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
+            assertThat(mcpRead(token, renamed)["value"].asText()).isEqualTo("existing fixture")
+            assertThat(mcpRead(scopedToken, renamed)["value"].asText()).isEqualTo("existing fixture")
+            assertThat(mcpRead(scopedToken, future)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
+            ownerPost("$base/$renamed/rename", rename, expected = 409)
+
+            ownerPost("$tokenPath/$id/rename", mapOf("name" to "Other MCP client"))
+            val settings = mapper.readTree(mvc.get("/api/mcp-settings") { with(oauth2Login()) }.andReturn().response.contentAsByteArray)
+            val renamedToken = settings["tokens"].single { it["id"].asText() == id.toString() }
+            assertThat(renamedToken["name"].asText()).isEqualTo("Other MCP client")
+            assertThat(renamedToken["expiresAt"].isNull).isTrue()
+            assertThat(renamedToken["allPersonalSecrets"].asBoolean()).isTrue()
+            assertThat(mcpRead(token, future)["value"].asText()).isEqualTo("future fixture")
+            ownerPost("$tokenPath/$id/revoke", emptyMap())
+            rpc(token, "tools/list", expected = 401)
+        } finally {
+            for (id in tokens) jdbc.update("DELETE FROM mcp_tokens WHERE id=?", id)
+            jdbc.update("DELETE FROM personal_secrets WHERE name IN (?,?,?)", first, future, renamed)
+            jdbc.update("DELETE FROM projects WHERE id IN (?,?)", project.id, other.id)
         }
     }
 }

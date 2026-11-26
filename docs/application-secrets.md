@@ -12,10 +12,10 @@ New values are not imported from target `.env` automatically. Copy only the desi
 
 ## Personal secrets
 
-Open **Settings → Personal secrets** to save, reveal, replace, or delete credentials independently of projects and applications. Each stored value supports up to 64 KiB of UTF-8 text, including multiline keys. The owner session and CSRF token are required to reveal values in the browser.
+Open **Settings → Personal secrets** to save, reveal, rename, replace, or delete credentials independently of projects and applications. Each stored value supports up to 64 KiB of UTF-8 text, including multiline keys. The owner session and CSRF token are required to reveal values in the browser.
 
 To enable the store, set `HUB_PERSONAL_SECRETS_KEY_FILE` on the API to a separate 32-byte random binary key. The deployment overlay mounts the root-owned `/opt/infra-hub/secrets/personal` directory read-only in the API, with key path `/run/personal-secrets/master.key`. Use group 10001, directory mode 0750, and key mode 0440. Generate it once, keep a protected backup separate from the database, and preserve the key on every upgrade. Values use AES-256-GCM and the personal key is mounted only into the API.
 
-In **Settings → MCP**, create a key with **Read personal secrets**, select the individual secrets, and set an expiry. Configure it as a separate MCP connection. Call `hub_get_secret` with `{"name":"DIRECT_TOKEN"}` to receive the current plaintext value for an authorized entry. Replacing a value keeps its grants. Deleting an entry removes its grants, even if the same name is used again later. Revoking or expiring the MCP key prevents future reads.
+In **Settings → MCP**, **Releases and personal secrets** lets one client run releases and read all current and future personal secrets with a single key. The default is **No expiry**. Choose **Read personal secrets** for a key that only reads secrets. Existing keys retain their granted entries and expiration. Call `hub_get_secret` with `{"name":"DIRECT_TOKEN"}` to receive the current plaintext value. After renaming a secret, use its new name. Renaming or replacing the value preserves any grants tied to the entry. Deletion removes those grants. Revoking or expiring a key prevents future reads.
 
 The Hub records the MCP client, secret name, and timestamp for each successful read. Keep the receiving client's tool traces and conversation logs private because the MCP response contains the secret value.

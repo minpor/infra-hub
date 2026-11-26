@@ -32,7 +32,7 @@ class McpTools(private val queue: QueueStore, private val apps: DeploymentStore,
         fun read(name: String, description: String, fields: Map<String, Any> = emptyMap(), required: List<String> = fields.keys.toList()) = McpTool(name, name.removePrefix("hub_"), description, "READ", fields, required)
         fun write(name: String, description: String, fields: Map<String, Any>, required: List<String> = fields.keys.toList(), permission: String = "RELEASE", global: Boolean = false) = McpTool(name, name.removePrefix("hub_"), description, permission, fields + request, required + "request_id", global)
         return listOf(
-            McpTool("hub_get_secret", "Read a personal secret", "Return the decrypted value of one explicitly granted personal secret. Treat the value as sensitive data.", MCP_SECRET_READ, mapOf("name" to string), listOf("name")),
+            McpTool("hub_get_secret", "Read a personal secret", "Return the current value of an authorized personal secret by name. Treat the value as sensitive data.", MCP_SECRET_READ, mapOf("name" to string), listOf("name")),
             read("hub_catalog", "Discover authorized projects, application-to-server/branch mappings, pipelines, current releases and ready servers. Start here; never guess a target."),
             read("hub_release_context", "Inspect a pipeline, triggers, latest build and current live SHA. Use currentMatchesExpected, not build status alone, to confirm a release.", mapOf("pipeline_id" to uuid, "expected_sha" to string), listOf("pipeline_id")),
             read("hub_get_build", "Build details and steps; SUCCEEDED means an artifact was built, not necessarily deployed.", mapOf("build_id" to uuid)),

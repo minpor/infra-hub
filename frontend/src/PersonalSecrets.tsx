@@ -9,6 +9,7 @@ export type PersonalSecretListing = { configured: boolean; items: PersonalSecret
 export function PersonalSecrets() {
   const [listing, setListing] = useState<PersonalSecretListing | null>(null)
   const [editor, setEditor] = useState<{ name: string; version?: string } | null>(null)
+  const [renaming, setRenaming] = useState<{ secret: PersonalSecret; name: string } | null>(null)
   const [value, setValue] = useState('')
   const [revealed, setRevealed] = useState<{ name: string; value: string } | null>(null)
   const [removing, setRemoving] = useState<PersonalSecret | null>(null)
@@ -47,9 +48,20 @@ export function PersonalSecrets() {
 
   function edit(secret?: PersonalSecret) {
     setRevealed(null)
+    setRenaming(null)
     setRemoving(null)
     setValue('')
     setEditor(secret || { name: '' })
+  }
+
+  function rename() {
+    if (!renaming) return
+    void run(async () => {
+      const { secret, name } = renaming
+      setListing(await api<PersonalSecretListing>(`/personal-secrets/${encodeURIComponent(secret.name)}/rename`, { name, version: secret.version }))
+      setRenaming(null)
+      setNotice(t('Название секрета сохранено'))
+    })
   }
 
   function save() {
@@ -102,9 +114,16 @@ export function PersonalSecrets() {
           <div className="actions">
             <button type="button" className="secondary" disabled={busy || !listing.configured} onClick={() => revealed?.name === secret.name ? setRevealed(null) : reveal(secret)}>{t(revealed?.name === secret.name ? 'Скрыть значение' : 'Показать значение')}</button>
             <button type="button" className="secondary" disabled={busy || !listing.configured} onClick={() => edit(secret)}>{t('Заменить')}</button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => { setRevealed(null); setEditor(null); setValue(''); setRemoving(secret) }}>{t('Удалить')}</button>
+            <button type="button" className="secondary" disabled={busy || !listing.configured} onClick={() => {
+              setRevealed(null); setEditor(null); setValue(''); setRemoving(null); setRenaming({ secret, name: secret.name })
+            }}>{t('Изменить название')}</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => { setRevealed(null); setEditor(null); setValue(''); setRenaming(null); setRemoving(secret) }}>{t('Удалить')}</button>
           </div>
         </div>
+        {renaming?.secret.id === secret.id && <form className="project-form personal-secret-editor" onSubmit={e => { e.preventDefault(); rename() }}>
+          <label>{t('Новое имя переменной')}<input value={renaming.name} onChange={e => setRenaming({ secret, name: e.target.value })} required pattern="[A-Z_][A-Z0-9_]{0,127}" maxLength={128} spellCheck={false}/></label>
+          <div className="actions"><button disabled={busy || renaming.name === secret.name}>{t('Сохранить название')}</button><button type="button" className="secondary" disabled={busy} onClick={() => setRenaming(null)}>{t('Отмена')}</button></div>
+        </form>}
         {revealed?.name === secret.name && <div className="personal-secret-reveal">
           <label>{t('Значение секрета')}<textarea value={revealed.value} readOnly spellCheck={false} rows={3}/></label>
           <button type="button" className="secondary" onClick={() => void navigator.clipboard.writeText(revealed.value).then(() => setNotice(t('Значение скопировано')), () => setError('Не удалось скопировать. Разрешите доступ к буферу обмена в браузере.'))}>{t('Скопировать значение')}</button>

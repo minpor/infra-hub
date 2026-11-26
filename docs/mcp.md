@@ -1,6 +1,6 @@
 # MCP access for agents
 
-Infra Hub exposes a stateless Streamable HTTP MCP endpoint at `https://YOUR_DOMAIN/mcp`. Create a key in Settings while logged in as owner. Copy it once, store it as a client secret and revoke it when no longer required. The server stores a SHA-256 hash of a random 256-bit key, expiry, permissions and project scope; the raw key cannot be recovered.
+Infra Hub exposes a stateless Streamable HTTP MCP endpoint at `https://YOUR_DOMAIN/mcp`. Create a key in Settings while logged in as owner. Copy it once, store it as a client secret and revoke it when no longer required. You can rename the client in Settings and keep using the same key. The server stores a SHA-256 hash of a random 256-bit key, optional expiry, permissions and project and secret scopes. The raw key cannot be recovered.
 
 Example client settings (adapt to your client's schema):
 
@@ -15,7 +15,7 @@ Example client settings (adapt to your client's schema):
 }
 ```
 
-Use the Bearer header, not a token in the URL. Browser owner sessions do not authenticate MCP, and MCP keys do not authenticate browser `/api` routes. Key creation/revocation requires owner session and CSRF. Project restrictions apply to logs, artifacts and writes. CONFIGURE includes RELEASE and READ because configuration can enable deployment.
+Send the key in the Bearer header. Browser owner sessions do not authenticate MCP, and MCP keys do not authenticate browser `/api` routes. Key creation, renaming and revocation require the owner session and CSRF. Project restrictions apply to logs, artifacts and writes. CONFIGURE includes RELEASE and READ because configuration can enable deployment. A key can combine project permissions and `SECRET_READ`. The settings UI grants access to all existing and future personal secrets when this permission is selected.
 
 ## Tools
 
@@ -25,6 +25,7 @@ Use the Bearer header, not a token in the URL. Browser owner sessions do not aut
 | RELEASE | `hub_run_build`, `hub_ensure_release`, `hub_cancel_build`, `hub_cancel_deployment`, `hub_deploy_build`, `hub_retry_deployment`, `hub_rollback` |
 | CONFIGURE | `hub_configure_pipeline`, `hub_create_application`, `hub_create_pipeline` |
 | CONFIGURE, all projects | `hub_create_project`, `hub_configure_runner` |
+| SECRET_READ | `hub_get_secret` |
 
 The endpoint returns only tools permitted by the key. It also provides `infra-hub://release-guide` and the `release_workflow` prompt. Authorized artifact downloads use `/mcp/artifacts/<deployment UUID>/<allowed filename>` and the same Bearer credential. Keys cannot create other keys or read platform secrets. Servers must already be connected and READY by the owner.
 

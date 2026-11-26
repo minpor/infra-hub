@@ -43,9 +43,15 @@ class McpServer(private val tools: McpTools, private val mapper: ObjectMapper, p
         val client = identity(authentication)
         val releaseAccess = "READ" in client.permissions
         val result: Any = when (method) {
-            "initialize" -> mapOf("protocolVersion" to (params["protocolVersion"]?.asText()?.takeIf { it in versions } ?: "2025-11-25"),
-                "serverInfo" to mapOf("name" to "infra-hub", "version" to "0.2.0"), "instructions" to if (releaseAccess) tools.guide else tools.secretGuide,
-                "capabilities" to mapOf("tools" to mapOf("listChanged" to false), "resources" to mapOf("subscribe" to false, "listChanged" to false), "prompts" to mapOf("listChanged" to false)))
+            "initialize" -> {
+                val instructions = buildList {
+                    if (releaseAccess) add(tools.guide)
+                    if (MCP_SECRET_READ in client.permissions) add(tools.secretGuide)
+                }.joinToString("\n\n")
+                mapOf("protocolVersion" to (params["protocolVersion"]?.asText()?.takeIf { it in versions } ?: "2025-11-25"),
+                    "serverInfo" to mapOf("name" to "infra-hub", "version" to "0.2.0"), "instructions" to instructions,
+                    "capabilities" to mapOf("tools" to mapOf("listChanged" to false), "resources" to mapOf("subscribe" to false, "listChanged" to false), "prompts" to mapOf("listChanged" to false)))
+            }
             "ping" -> emptyMap<String, Any>()
             "tools/list" -> mapOf("tools" to tools.definitions(client))
             "tools/call" -> {

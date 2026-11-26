@@ -2,6 +2,7 @@ package dev.infrahub
 
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Profile
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.jdbc.core.JdbcTemplate
@@ -18,6 +19,7 @@ import java.util.UUID
 
 data class PersonalSecretInfo(val id: UUID, val name: String, val version: UUID, val updatedAt: Instant)
 class PersonalSecretValue(val name: String, val value: String)
+data class RenamePersonalSecret(val name: String, val version: UUID)
 
 @Service
 class PersonalSecrets(
@@ -71,14 +73,38 @@ class PersonalSecrets(
     }
 
     @Transactional
+    fun rename(current: String, input: RenamePersonalSecret): Map<String, Any> {
+        require(validName.matches(input.name)) { "Имя переменной: A–Z, цифры и подчёркивание" }
+        val encrypted = jdbc.query(
+            "SELECT encrypted_value FROM personal_secrets WHERE name=? AND version=?",
+            { rs, _ -> rs.getString(1) }, current, input.version
+        ).singleOrNull() ?: throw Conflict("Секрет уже существует или был изменён. Обновите список")
+        if (current == input.name) return list()
+
+        val reencrypted = cipher.encrypt(scope(input.name), decrypt(current, encrypted).value)
+        val affected = try {
+            jdbc.update(
+                "UPDATE personal_secrets SET name=?,encrypted_value=?,version=?,updated_at=clock_timestamp() WHERE name=? AND version=?",
+                input.name, reencrypted, UUID.randomUUID(), current, input.version
+            )
+        } catch (_: DuplicateKeyException) {
+            throw Conflict("Секрет уже существует или был изменён. Обновите список")
+        }
+        if (affected != 1) throw Conflict("Секрет уже существует или был изменён. Обновите список")
+        return list()
+    }
+
+    @Transactional
     fun revealForMcp(tokenId: UUID, name: String): PersonalSecretValue {
         val encrypted = jdbc.query(
             """
-            SELECT s.encrypted_value FROM personal_secrets s
-            JOIN mcp_secret_grants g ON g.secret_id=s.id
-            JOIN mcp_tokens t ON t.id=g.token_id
+            SELECT s.encrypted_value FROM mcp_tokens t CROSS JOIN personal_secrets s
             WHERE t.id=? AND s.name=? AND t.revoked_at IS NULL
+                AND jsonb_exists(t.permissions, 'SECRET_READ')
                 AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
+                AND (t.all_personal_secrets OR EXISTS (
+                    SELECT 1 FROM mcp_secret_grants g WHERE g.token_id=t.id AND g.secret_id=s.id
+                ))
             """.trimIndent(),
             { rs, _ -> rs.getString(1) }, tokenId, name
         ).singleOrNull() ?: throw McpDenied()
@@ -118,4 +144,8 @@ class PersonalSecretsApi(private val secrets: PersonalSecrets) {
     @PostMapping("/{name}/reveal")
     fun reveal(@PathVariable name: String) =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(secrets.reveal(name))
+
+    @PostMapping("/{name}/rename")
+    fun rename(@PathVariable name: String, @RequestBody input: RenamePersonalSecret) =
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(secrets.rename(name, input))
 }
