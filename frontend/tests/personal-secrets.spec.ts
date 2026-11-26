@@ -8,7 +8,7 @@ test('owner renames a personal secret and issues a permanent combined key', asyn
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
-    if (path === '/api/session') return route.fulfill({ json: { login: 'owner' } })
+    if (path === '/api/session') return route.fulfill({ json: { login: 'owner', owner: true } })
     if (path === '/api/csrf') return route.fulfill({ json: { token: 'fixture-csrf' } })
     if (path === '/api/overview') return route.fulfill({ json: {} })
     if (path === '/api/personal-secrets') return route.fulfill({ json: { configured: true, items } })

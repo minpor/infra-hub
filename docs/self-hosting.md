@@ -36,7 +36,7 @@ Create a GitHub **OAuth App** for login:
 - Authorization callback: `https://hub.example.com/login/oauth2/code/github`.
 - Keep its client secret on the API host only.
 
-Set your account's **numeric GitHub user ID**, not your username. For example, `gh api users/YOUR_LOGIN --jq .id` returns it. Only this ID is allowed to log in. OAuth login does not grant access to private repository source; that uses a separate GitHub App in step 5.
+Set your account's **numeric GitHub user ID**. For example, `gh api users/YOUR_LOGIN --jq .id` returns it. The owner can sign in immediately. The installation uses a separate GitHub App for repository access in step 5.
 
 ```bash
 cd deploy/self-host
@@ -68,6 +68,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/api/projects
 The health endpoint should return `UP` and production mode. Projects should return `401` without a session. Open the panel, log in as the configured owner, create a project without a repository, and run the Java example. A successful example does not verify rootless repository builds or deployment.
 
 If login fails, compare the exact callback scheme/hostname/path, numeric owner ID and OAuth secret. Secure cookies require HTTPS. A restart clears server-side login sessions. Logs: `docker compose logs --tail=100 api worker caddy`.
+
+In **Settings → Access**, the owner can grant trusted GitHub users access to projects, servers, builds and deployments. Enter a username to resolve the account's GitHub ID. Revoking access blocks subsequent requests from that account, including requests from open sessions. The owner manages the allowlist, MCP keys and secret settings.
 
 ## Repository runner and deployer
 

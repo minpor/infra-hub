@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
@@ -20,7 +19,7 @@ class ApplicationSecretsSecurityTest @Autowired constructor(private val mvc: Moc
         mvc.get(path).andExpect { status { isUnauthorized() } }
         mvc.post("$path/TOKEN") { contentType = org.springframework.http.MediaType.APPLICATION_JSON; content = "{\"value\":\"fixture\"}" }.andExpect { status { isForbidden() } }
         mvc.post("$path/TOKEN") {
-            with(oauth2Login())
+            with(ownerLogin())
             contentType = org.springframework.http.MediaType.APPLICATION_JSON
             content = "{\"value\":\"fixture\"}"
         }.andExpect { status { isForbidden() } }

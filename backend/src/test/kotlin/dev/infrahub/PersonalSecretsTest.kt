@@ -11,7 +11,6 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType.APPLICATION_JSON
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
-import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -53,7 +52,7 @@ class PersonalSecretsTest @Autowired constructor(
 
     private fun ownerPost(path: String, body: Map<String, Any>, expected: Int = 200): JsonNode {
         val response = mvc.post(path) {
-            with(oauth2Login())
+            with(ownerLogin())
             with(csrf().asHeader())
             contentType = APPLICATION_JSON
             content = mapper.writeValueAsString(body)
@@ -89,7 +88,7 @@ class PersonalSecretsTest @Autowired constructor(
         val tokens = mutableListOf<UUID>()
         try {
             mvc.get(base).andExpect { status { isUnauthorized() } }
-            mvc.post("$base/$first/reveal") { with(oauth2Login()) }.andExpect { status { isForbidden() } }
+            mvc.post("$base/$first/reveal") { with(ownerLogin()) }.andExpect { status { isForbidden() } }
 
             val created = ownerPost("$base/$first", mapOf("value" to value))["items"].single { it["name"].asText() == first }
             ownerPost("$base/$second", mapOf("value" to "other fixture"))
@@ -122,7 +121,7 @@ class PersonalSecretsTest @Autowired constructor(
             mvc.get(base) { header("Authorization", "Bearer $token") }.andExpect { status { isUnauthorized() } }
             assertThat(jdbc.queryForList("SELECT secret_name FROM mcp_secret_reads WHERE token_id=?", String::class.java, tokenId)).containsExactly(first)
             assertThat(jdbc.queryForObject("SELECT count(*) FROM mcp_requests WHERE token_id=?", Int::class.java, tokenId)).isZero()
-            val audit = mvc.get("/api/mcp-settings") { with(oauth2Login()) }.andReturn().response.contentAsString
+            val audit = mvc.get("/api/mcp-settings") { with(ownerLogin()) }.andReturn().response.contentAsString
             assertThat(audit).contains(first, "hub_get_secret").doesNotContain("fixture only", "кириллица")
 
             val replaced = ownerPost("$base/$first", mapOf("version" to created["version"].asText(), "value" to updated))
@@ -181,7 +180,7 @@ class PersonalSecretsTest @Autowired constructor(
             ownerPost("$base/$renamed/rename", rename, expected = 409)
 
             ownerPost("$tokenPath/$id/rename", mapOf("name" to "Other MCP client"))
-            val settings = mapper.readTree(mvc.get("/api/mcp-settings") { with(oauth2Login()) }.andReturn().response.contentAsByteArray)
+            val settings = mapper.readTree(mvc.get("/api/mcp-settings") { with(ownerLogin()) }.andReturn().response.contentAsByteArray)
             val renamedToken = settings["tokens"].single { it["id"].asText() == id.toString() }
             assertThat(renamedToken["name"].asText()).isEqualTo("Other MCP client")
             assertThat(renamedToken["expiresAt"].isNull).isTrue()

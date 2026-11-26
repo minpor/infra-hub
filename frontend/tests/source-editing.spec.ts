@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 async function setup(page: Page, readOnly = false) {
   const state = { command: 'python3 /opt/hub/build-aukni-web.py', artifactPath: 'backend/app.jar', sha: 'a'.repeat(40), files: new Map([['.infra-hub/production.yaml', 'version: 1\nname: Native example\n'], ['.infra-hub/scripts/existing.sh', 'echo previous\n']]) }
   const sourceFiles = [{ path: '/opt/hub/build-aukni-web.py', origin: 'BUILDER', stage: 'build' }, ...[...state.files.keys()].map(path => ({ path, origin: 'REPOSITORY', stage: 'source' }))]
-  await page.route('**/api/session', route => route.fulfill({ json: { login: 'owner' } }))
+  await page.route('**/api/session', route => route.fulfill({ json: { login: 'owner', owner: true } }))
   await page.route('**/api/csrf', route => route.fulfill({ status: 404, json: {} }))
   await page.route('**/api/projects', route => route.fulfill({ json: [{ id: 'p', name: 'Example', repositoryUrl: 'https://github.com/owner/example' }] }))
   await page.route('**/api/builds', route => route.fulfill({ json: [] }))

@@ -10,7 +10,7 @@ function history(cpuCores = 4) {
 async function base(page: Page) {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/session') return route.fulfill({ json: { login: 'owner' } })
+    if (path === '/api/session') return route.fulfill({ json: { login: 'owner', owner: true } })
     if (path === '/api/runner-settings') return route.fulfill({ json: { cpus: 8, memoryGiB: 12, maxCpus: 20, maxMemoryGiB: 18, dependencyCacheEnabled: true, inherited: false } })
     if (path === '/api/overview') return route.fulfill({ json: {} })
     return route.fulfill({ json: [] })

@@ -8,7 +8,7 @@ Infra Hub is a self-hosted build and deployment control panel for people running
 
 The software does not require a subscription or purchased CI minutes. You provide the hardware, storage, network access, domain and backups; third-party services may have their own costs.
 
-> **Early development / 0.1.** This is a working project being prepared for broader use. The current installation model has one owner. Repository builds require additional rootless Docker setup. The UI and setup documentation support English and Russian; use the language selector in the header. There is no hosted service, high-availability guarantee or universal GitHub Actions compatibility.
+> **Early development / 0.1.** This is a working project being prepared for broader use. Each installation has one owner who can grant access to trusted operators. Repository builds require additional rootless Docker setup. The UI and setup documentation support English and Russian; use the language selector in the header. There is no hosted service, high-availability guarantee or universal GitHub Actions compatibility.
 
 ## What it can do
 
@@ -58,7 +58,7 @@ Browser / MCP client
    deployer ── pinned SSH connection ── target Docker server
 ```
 
-API, worker and deployer share the state database. Repository code receives neither the Docker socket nor the database, OAuth, GitHub App or SSH credentials. The trusted worker controls a **separate rootless** Docker daemon; the deployer also holds deployment access. This is a trust boundary for a single-owner installation, not isolation for a public multi-tenant build service.
+API, worker and deployer share the state database. Repository code receives neither the Docker socket nor the database, OAuth, GitHub App or SSH credentials. The trusted worker controls a **separate rootless** Docker daemon; the deployer also holds deployment access. The panel is for the owner and trusted operators.
 
 Only one heavy build runs at a time. Losing a worker lease produces `INTERRUPTED`, rather than automatic success or a blind retry. A successful build confirms an artifact; a successful deployment separately confirms the application check.
 
@@ -117,7 +117,7 @@ The server configuration is source-built: prebuilt public Infra Hub images and a
 
 ## Important limits
 
-- One configured GitHub owner; no organizations, team roles or tenant isolation.
+- One configured GitHub owner with an allowlist of trusted operators. Organization-based access and tenant isolation are outside this model.
 - GitHub source archives, not a Git checkout: no `.git`, Git LFS or submodule contents. Source archive limit: 32 MiB.
 - Repository command timeout: 40 minutes; 512 processes; 4 GiB `/work` and 512 MiB `/tmp` tmpfs within the job memory limit. CPU/RAM defaults: 6 CPU / 16 GiB, adjustable in the UI. These are job settings, not minimum panel requirements.
 - Build network access goes through an explicit HTTPS dependency allowlist; arbitrary hosts, private registries and extra toolchains require operator changes.

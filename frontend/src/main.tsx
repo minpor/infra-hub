@@ -74,14 +74,20 @@ function BuildView({ id, onCancel }: { id: string; onCancel: (id: string) => Pro
 
 function App() {
   useLanguage()
-  const currentSection = () => window.location.hash === '#settings/secrets' ? 'secrets' : window.location.hash === '#settings/mcp' ? 'mcp' : window.location.hash === '#runner' || window.location.hash.startsWith('#settings') ? 'settings' : ['servers', 'applications'].find(value => window.location.hash === '#' + value) || 'projects'
+  const currentSection = () => {
+    const hash = window.location.hash
+    if (hash.startsWith('#settings/') || hash === '#settings' || hash === '#runner') {
+      return ['secrets', 'mcp', 'access'].find(tab => hash === '#settings/' + tab) || 'settings'
+    }
+    return ['servers', 'applications'].find(section => hash === '#' + section) || 'projects'
+  }
   const [section, setSection] = useState(currentSection)
   useEffect(() => {
     const change = () => { setSection(currentSection()); const build = /^#builds\/([a-f0-9-]{36})$/.exec(window.location.hash); if (build) setSelected(build[1]) }
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
   }, [])
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null)
+  const [session, setSession] = useState<{ login: string; owner: boolean } | false | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
   const [builds, setBuilds] = useState<Build[]>([])
   const [overview, setOverview] = useState({ projects: 0, running: 0, queued: 0, buildMillis: 0, deploymentMillis: 0, unknownDeploymentTimes: 0 })
@@ -100,8 +106,8 @@ function App() {
   useEffect(() => { if (formOpen) nameInput.current?.focus() }, [formOpen])
   useEffect(() => {
     let stopped = false
-    api<{ login: string }>('/session').then(() => { if (!stopped) setAuthenticated(true) }).catch(error => {
-      if (!stopped) setAuthenticated(error instanceof ApiError && error.status === 404)
+    api<{ login: string; owner: boolean }>('/session').then(value => { if (!stopped) setSession(value) }).catch(error => {
+      if (!stopped) setSession(error instanceof ApiError && error.status === 404 ? { login: '', owner: true } : false)
     })
     return () => { stopped = true }
   }, [])
@@ -113,13 +119,22 @@ function App() {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
-      if (authenticated !== true) return
-      try { if (!stopped) await refresh() } catch { if (!stopped) setConnectionError("Нет связи с backend. Данные ниже могут быть устаревшими; повторяем подключение…") }
+      if (!session || stopped) return
+      try {
+        await refresh()
+      } catch (error) {
+        if (stopped) return
+        if (error instanceof ApiError && [401, 403].includes(error.status)) {
+          setSession(false)
+          return
+        }
+        setConnectionError("Нет связи с backend. Данные ниже могут быть устаревшими; повторяем подключение…")
+      }
       if (!stopped) timer = setTimeout(poll, 2000)
     }
     void poll()
     return () => { stopped = true; clearTimeout(timer) }
-  }, [authenticated])
+  }, [session])
   async function run(projectId: string, ref = 'HEAD', command = 'sh ./gradlew --no-daemon build', artifactPath = '') {
     setBusy(true); setActionError('')
     const requestId = requests.current.get(projectId) || crypto.randomUUID()
@@ -129,13 +144,15 @@ function App() {
       requests.current.delete(projectId); setLaunchProject(null); setSelected(build.id); await refresh()
     } catch (e) { setActionError((e as Error).message) } finally { setBusy(false) }
   }
-  if (authenticated === null) return <><LanguageSwitch/><main><p>{t("Проверяем доступ…")}</p></main></>
-  if (!authenticated) return <><div className="login-language"><LanguageSwitch/></div><main className="login panel"><img src="/assets/mark.svg" alt="" width="64"/><h1>Infra Hub</h1><p>{t("Войдите через GitHub, чтобы управлять проектами и сборками.")}</p><a className="login-button" href="/oauth2/authorization/github">{t("Войти через GitHub")}</a></main></>
+  if (session === null) return <><LanguageSwitch/><main><p>{t("Проверяем доступ…")}</p></main></>
+  if (!session) return <><div className="login-language"><LanguageSwitch/></div><main className="login panel"><img src="/assets/mark.svg" alt="" width="64"/><h1>Infra Hub</h1><p>{t("Войдите через GitHub, чтобы управлять проектами и сборками.")}</p>{new URLSearchParams(location.search).get('login') === 'denied' && <p role="alert" className="error">{t('Не удалось войти через GitHub. Для доступа обратитесь к владельцу Infra Hub.')}</p>}<a className="login-button" href="/oauth2/authorization/github">{t("Войти через GitHub")}</a></main></>
+  const inSettings = ['settings', 'mcp', 'secrets', 'access'].includes(section)
+  const settingsTab = session.owner && (section === 'mcp' || section === 'secrets' || (section === 'access' && session.login)) ? section : 'runner'
   return <>
     <a className="skip" href="#main">{t("Перейти к содержимому")}</a>
-    <header><a className="brand" href="/"><img src="/assets/mark.svg" alt=""/>infra-hub</a><nav aria-label={t("Основная навигация")}><a href="#projects" aria-current={section === 'projects' ? 'page' : undefined}>{t("Проекты")}</a><a href="#builds">{t("Сборки")}</a><a href="#applications" aria-current={section === 'applications' ? 'page' : undefined}>{t("Приложения")}</a><a href="#servers" aria-current={section === 'servers' ? 'page' : undefined}>{t("Серверы")}</a><a href="#settings/runner" aria-current={['settings', 'mcp', 'secrets'].includes(section) ? 'page' : undefined}>{t("Настройки")}</a></nav><LanguageSwitch/><button className="secondary"  onClick={async () => { const token = await csrfToken(); await fetch('/logout', { method: 'POST', headers: token ? { 'X-XSRF-TOKEN': token } : {} }); window.location.assign('/') }}><span className="logout-text">{t("Выйти")}</span><span className="logout-icon" aria-hidden="true">↪</span></button></header>
+    <header><a className="brand" href="/"><img src="/assets/mark.svg" alt=""/>infra-hub</a><nav aria-label={t("Основная навигация")}><a href="#projects" aria-current={section === 'projects' ? 'page' : undefined}>{t("Проекты")}</a><a href="#builds">{t("Сборки")}</a><a href="#applications" aria-current={section === 'applications' ? 'page' : undefined}>{t("Приложения")}</a><a href="#servers" aria-current={section === 'servers' ? 'page' : undefined}>{t("Серверы")}</a><a href="#settings/runner" aria-current={inSettings ? 'page' : undefined}>{t("Настройки")}</a></nav><LanguageSwitch/><button className="secondary" onClick={async () => { const token = await csrfToken(); await fetch('/logout', { method: 'POST', headers: token ? { 'X-XSRF-TOKEN': token } : {} }); window.location.assign('/') }}><span className="logout-text">{t("Выйти")}</span><span className="logout-icon" aria-hidden="true">↪</span></button></header>
     <main id="main">
-      {section === 'servers' ? <Servers/> : section === 'applications' ? <Applications/> : ['settings', 'mcp', 'secrets'].includes(section) ? <Settings tab={section === 'mcp' || section === 'secrets' ? section : 'runner'}/> : <>
+      {section === 'servers' ? <Servers/> : section === 'applications' ? <Applications owner={session.owner}/> : inSettings ? <Settings tab={settingsTab} owner={session.owner} login={session.login}/> : <>
       <div className="page-heading"><div className="title"><p className="eyebrow">{t("СВОЯ МОЩНОСТЬ")}</p><h1>{t("Проекты и сборки")}</h1><p className="muted">{t("От первого задания — к собственной платформе выпуска.")}</p></div><button onClick={() => setFormOpen(!formOpen)} aria-expanded={formOpen}>{t("＋ Новый проект")}</button></div>
       {connectionError && <div className="error" role="alert">{t(connectionError)}</div>}
       {actionError && <div className="error" role="alert">{t(actionError)}</div>}

@@ -18,7 +18,7 @@ function acceptsBuild(app: App, build: Build) {
     (app.kind === 'ANDROID' ? build.source?.artifactPath === 'android-release.jar' : build.source?.artifactPath !== 'android-release.jar')))
 }
 
-export function Applications() {
+export function Applications({ owner }: { owner: boolean }) {
   useLanguage()
   const [apps, setApps] = useState<App[]>([])
   const [releases, setReleases] = useState<Deployment[]>([])
@@ -132,7 +132,7 @@ export function Applications() {
         <p>{t("Текущий выпуск:")} <code>{app.currentDeployment?.slice(0, 8) || (app.kind === 'COMPOSE' ? t("существующая версия до Infra Hub") : app.kind === 'ANDROID' ? t("существующий APK до Infra Hub") : t("ещё не развёрнут"))}</code></p>
         {current && <p style={{ overflowWrap: 'anywhere' }}><code>{current.imageReference}</code></p>}
         {!!app.environmentKeys.length && <p className="muted">{t("Переменные:")} {app.environmentKeys.join(', ')}</p>}
-        {['COMPOSE', 'STANDALONE'].includes(app.kind || 'STANDALONE') && !pipelines.some(p => p.application_id === app.id && p.config_path) && <ApplicationSecrets applicationId={app.id} environment={pipeline?.environment || app.configuration?.target || app.configuration?.ref || ''} disabled={unresolved}/> }
+        {owner && ['COMPOSE', 'STANDALONE'].includes(app.kind || 'STANDALONE') && !pipelines.some(p => p.application_id === app.id && p.config_path) && <ApplicationSecrets applicationId={app.id} environment={pipeline?.environment || app.configuration?.target || app.configuration?.ref || ''} disabled={unresolved}/> }
         <label>{t(app.kind === 'SCRIPT' ? 'Версия для деплоя' : 'Образ для деплоя')}<select value={choices[app.id] || available[0]?.id || ''} onChange={e => setChoices(old => ({ ...old, [app.id]: e.target.value }))}><option value="" disabled>{t(app.kind === 'SCRIPT' ? 'Нет успешных YAML-сборок' : 'Нет опубликованных сборок')}</option>{available.map(b => <option key={b.id} value={b.id}>{b.source?.sha.slice(0, 12)} · {b.id.slice(0, 8)}</option>)}</select></label>
         <div className="actions"><button disabled={busy || unresolved || !available.length} onClick={() => void action(() => launch(app, false))}>{t("Развернуть")}</button><button className="secondary" disabled={busy || unresolved || !previous || !current || app.kind === 'ANDROID'} onClick={() => void action(() => launch(app, true))}>{t("Вернуть предыдущую версию")}</button></div>
         <ul className="build-list">{releases.filter(d => d.applicationId === app.id).map(d => <li key={d.id}><button className="build-row" onClick={() => setSelected(d.id)}><span>{d.id.slice(0, 8)} · {new Date(d.createdAt).toLocaleString(locale())}<small className="build-meta">{t('Выполнение')}: {minutes(d.executionMillis)}</small></span><span className={`badge ${d.status.toLowerCase()}`}>{t(labels[d.status])}</span></button>{['QUEUED', 'RUNNING'].includes(d.status) && <button className="secondary" disabled={busy} onClick={() => void action(async () => { await api(`/deployments/${d.id}/cancel`, {}); setSelected(d.id) })}>{t("Отменить выпуск")}</button>}{d.status === 'INTERRUPTED' && <button className="secondary" disabled={busy} onClick={() => void action(async () => { await api(`/deployments/${d.id}/retry`, {}); setSelected(d.id) })}>{t("Сверить и повторить")}</button>}</li>)}</ul>

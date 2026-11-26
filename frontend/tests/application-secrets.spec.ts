@@ -7,7 +7,7 @@ for (const width of [390, 1440]) test(`secrets are write-only and scoped to DEV 
   const app = { id: 'dev-app', projectId: 'project', serverId: 'dev-server', name: 'Aukni DEV', kind: 'COMPOSE', containerPort: 8080, healthPath: '/api/health', environmentKeys: [], configuration: { ref: 'dev', root: '/opt/example', url: 'https://example.test' }, currentDeployment: null }
   await page.route('**/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname
-    if (path === '/api/session') return route.fulfill({ json: { login: 'owner' } })
+    if (path === '/api/session') return route.fulfill({ json: { login: 'owner', owner: true } })
     if (path === '/api/csrf') return route.fulfill({ json: { token: 'fixture-csrf' } })
     if (path === '/api/applications') return route.fulfill({ json: [app] })
     if (path === '/api/projects') return route.fulfill({ json: [{ id: 'project', name: 'Aukni' }] })

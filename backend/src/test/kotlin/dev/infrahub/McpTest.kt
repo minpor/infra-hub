@@ -12,7 +12,6 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
-import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
@@ -79,8 +78,8 @@ class McpTest @Autowired constructor(private val mvc: MockMvc, private val mappe
     @Test fun `machine bearer does not replace owner session and origin CSRF protocol checks remain enforced`() {
         val secret = token()
         mvc.get("/api/mcp-settings").andExpect { status { isUnauthorized() } }
-        mvc.post("/api/mcp-settings/tokens") { with(oauth2Login()); contentType = MediaType.APPLICATION_JSON; content = "{}" }.andExpect { status { isForbidden() } }
-        mvc.post("/mcp") { with(oauth2Login()) }.andExpect { status { isUnauthorized() } }
+        mvc.post("/api/mcp-settings/tokens") { with(ownerLogin()); contentType = MediaType.APPLICATION_JSON; content = "{}" }.andExpect { status { isForbidden() } }
+        mvc.post("/mcp") { with(ownerLogin()) }.andExpect { status { isUnauthorized() } }
         mvc.get("/api/projects") { header("Authorization", "Bearer $secret") }.andExpect { status { isUnauthorized() } }
         mvc.post("/mcp") { header("Authorization", "Bearer $secret"); header("Origin", "https://attacker.example") }.andExpect { status { isForbidden() } }
         mvc.get("/mcp") { header("Authorization", "Bearer $secret") }.andExpect { status { isMethodNotAllowed() } }
@@ -100,9 +99,9 @@ class McpTest @Autowired constructor(private val mvc: MockMvc, private val mappe
         val metadata = access.tokens().single()
         val path = "/api/mcp-settings/tokens/$id/rotate"
         mvc.post(path) { with(csrf()); header("Authorization", "Bearer $oldSecret") }.andExpect { status { isUnauthorized() } }
-        mvc.post(path) { with(oauth2Login()) }.andExpect { status { isForbidden() } }
+        mvc.post(path) { with(ownerLogin()) }.andExpect { status { isForbidden() } }
 
-        val response = mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect {
+        val response = mvc.post(path) { with(ownerLogin()); with(csrf()) }.andExpect {
             status { isOk() }
             header { string("Cache-Control", "no-store") }
         }.andReturn().response
@@ -118,10 +117,10 @@ class McpTest @Autowired constructor(private val mvc: MockMvc, private val mappe
         assertThat(call(newSecret, "hub_ensure_release", args)["structuredContent"]).isEqualTo(previousResult["structuredContent"])
 
         jdbc.update("UPDATE mcp_tokens SET expires_at=clock_timestamp() WHERE id=?", id)
-        mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect { status { isConflict() } }
+        mvc.post(path) { with(ownerLogin()); with(csrf()) }.andExpect { status { isConflict() } }
         jdbc.update("UPDATE mcp_tokens SET expires_at=NULL WHERE id=?", id)
         access.revoke(id)
-        mvc.post(path) { with(oauth2Login()); with(csrf()) }.andExpect { status { isConflict() } }
+        mvc.post(path) { with(ownerLogin()); with(csrf()) }.andExpect { status { isConflict() } }
     }
     @Test fun `configuration has capacity validation scoped permission and retry idempotency`() {
         val original = runner.resources()
