@@ -27,9 +27,11 @@ Project restrictions apply to logs, artifacts and writes. CONFIGURE includes REL
 | RELEASE | `hub_run_build`, `hub_ensure_release`, `hub_cancel_build`, `hub_cancel_deployment`, `hub_deploy_build`, `hub_retry_deployment`, `hub_rollback` |
 | CONFIGURE | `hub_configure_pipeline`, `hub_create_application`, `hub_create_pipeline` |
 | CONFIGURE, all projects | `hub_create_project`, `hub_configure_runner` |
-| SECRET_READ | `hub_get_secret` |
+| SECRET_READ | `hub_list_secrets`, `hub_get_secret` |
 
 The endpoint returns only tools permitted by the key. It also provides `infra-hub://release-guide` and the `release_workflow` prompt. Authorized artifact downloads use `/mcp/artifacts/<deployment UUID>/<allowed filename>` and the same Bearer credential. Keys cannot create other keys or read platform secrets. Servers must already be connected and READY by the owner.
+
+Call `hub_list_secrets` with `{}` to get `{"names":[...]}`. The response contains only the names of personal secrets granted to the current key. Call `hub_get_secret` with an exact `name` to read its value.
 
 Every mutation requires a UUID `request_id`. After a lost reply, retry the same ID with the same values; object key order is ignored. Reusing it for different values is rejected. Audit records retain a hash and safe result, not complete secret-bearing inputs.
 

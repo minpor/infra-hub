@@ -77,6 +77,9 @@ class PersonalSecretsTest @Autowired constructor(
     private fun mcpRead(token: String, name: String): JsonNode =
         rpc(token, "tools/call", mapOf("name" to "hub_get_secret", "arguments" to mapOf("name" to name)))["result"]["structuredContent"]
 
+    private fun mcpList(token: String, expected: Int = 200): JsonNode =
+        rpc(token, "tools/call", mapOf("name" to "hub_list_secrets", "arguments" to emptyMap<String, Any>()), expected)
+
     @Test
     fun `owner stores encrypted values and dedicated MCP keys grant only selected entries`() {
         check(jdbc.queryForObject("SELECT current_database()", String::class.java) == "infra_hub_test")
@@ -101,6 +104,8 @@ class PersonalSecretsTest @Autowired constructor(
             val release = ownerPost(tokenPath, mapOf("name" to "Release fixture", "permissions" to listOf("READ")))
             tokens += UUID.fromString(release["id"].asText())
             assertThat(mcpRead(release["token"].asText(), first)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
+            assertThat(rpc(release["token"].asText(), "tools/list")["result"]["tools"].map { it["name"].asText() }).doesNotContain("hub_list_secrets")
+            assertThat(mcpList(release["token"].asText()).at("/result/structuredContent/error/code").asText()).isEqualTo("FORBIDDEN")
 
             val grant = mapOf("name" to "Secret fixture", "permissions" to listOf("SECRET_READ"), "secretIds" to listOf(created["id"].asText()))
             ownerPost(tokenPath, grant + ("permissions" to listOf("SECRET_READ", "RELEASE")), expected = 400)
@@ -112,7 +117,11 @@ class PersonalSecretsTest @Autowired constructor(
             val key = ownerPost(tokenPath, grant)
             val tokenId = UUID.fromString(key["id"].asText()).also(tokens::add)
             val token = key["token"].asText()
-            assertThat(rpc(token, "tools/list")["result"]["tools"].map { it["name"].asText() }).containsExactly("hub_get_secret")
+            assertThat(rpc(token, "tools/list")["result"]["tools"].map { it["name"].asText() }).containsExactly("hub_list_secrets", "hub_get_secret")
+            val listing = mcpList(token)["result"]
+            val expectedNames = mapper.valueToTree<JsonNode>(mapOf("names" to listOf(first)))
+            assertThat(listing["structuredContent"]).isEqualTo(expectedNames)
+            assertThat(mapper.readTree(listing["content"][0]["text"].asText())).isEqualTo(expectedNames)
             assertThat(rpc(token, "resources/list")["result"]["resources"].size()).isZero()
             assertThat(rpc(token, "resources/read", mapOf("uri" to "infra-hub://release-guide")).has("error")).isTrue()
             assertThat(mcpRead(token, second)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
@@ -131,9 +140,10 @@ class PersonalSecretsTest @Autowired constructor(
             ownerPost("$base/$first", mapOf("version" to replaced["version"].asText(), "remove" to true))
             ownerPost("$base/$first", mapOf("value" to value))
             assertThat(mcpRead(token, first)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
+            assertThat(mcpList(token).at("/result/structuredContent/names").isEmpty).isTrue()
 
             ownerPost("$tokenPath/$tokenId/revoke", emptyMap())
-            rpc(token, "tools/list", expected = 401)
+            mcpList(token, expected = 401)
         } finally {
             for (id in tokens) jdbc.update("DELETE FROM mcp_tokens WHERE id=?", id)
             jdbc.update("DELETE FROM personal_secrets WHERE name IN (?,?)", first, second)
@@ -160,8 +170,8 @@ class PersonalSecretsTest @Autowired constructor(
             tokens += UUID.fromString(scoped["id"].asText())
             val scopedToken = scoped["token"].asText()
             val available = rpc(token, "tools/list")["result"]["tools"].map { it["name"].asText() }
-            assertThat(available).contains("hub_get_secret", "hub_ensure_release", "hub_catalog").doesNotContain("hub_configure_runner")
-            assertThat(rpc(token, "initialize")["result"]["instructions"].asText()).contains("hub_catalog", "hub_get_secret")
+            assertThat(available).contains("hub_list_secrets", "hub_get_secret", "hub_ensure_release", "hub_catalog").doesNotContain("hub_configure_runner")
+            assertThat(rpc(token, "initialize")["result"]["instructions"].asText()).contains("hub_catalog", "hub_list_secrets", "hub_get_secret")
             val catalog = rpc(token, "tools/call", mapOf("name" to "hub_catalog", "arguments" to emptyMap<String, Any>()))["result"]["structuredContent"]
             assertThat(catalog["projects"].map { it["id"].asText() }).containsExactly(project.id.toString())
             assertThat(mcpRead(token, first)["value"].asText()).isEqualTo("existing fixture")
@@ -177,6 +187,9 @@ class PersonalSecretsTest @Autowired constructor(
             assertThat(mcpRead(token, renamed)["value"].asText()).isEqualTo("existing fixture")
             assertThat(mcpRead(scopedToken, renamed)["value"].asText()).isEqualTo("existing fixture")
             assertThat(mcpRead(scopedToken, future)["error"]["code"].asText()).isEqualTo("FORBIDDEN")
+            val names = mcpList(token).at("/result/structuredContent/names").map(JsonNode::asText)
+            assertThat(names).contains(future, renamed).doesNotContain(first).isSorted()
+            assertThat(mcpList(scopedToken).at("/result/structuredContent/names").map(JsonNode::asText)).containsExactly(renamed)
             ownerPost("$base/$renamed/rename", rename, expected = 409)
 
             ownerPost("$tokenPath/$id/rename", mapOf("name" to "Other MCP client"))

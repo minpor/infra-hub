@@ -28,6 +28,15 @@ class PersonalSecrets(
 ) {
     private val cipher = SecretCipher(keyFile)
     private val validName = Regex("[A-Z_][A-Z0-9_]{0,127}")
+    private val mcpScope = """
+        FROM mcp_tokens t CROSS JOIN personal_secrets s
+        WHERE t.id=? AND t.revoked_at IS NULL
+            AND jsonb_exists(t.permissions, 'SECRET_READ')
+            AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
+            AND (t.all_personal_secrets OR EXISTS (
+                SELECT 1 FROM mcp_secret_grants g WHERE g.token_id=t.id AND g.secret_id=s.id
+            ))
+    """.trimIndent()
 
     fun list(): Map<String, Any> {
         val items = jdbc.query("SELECT id,name,version,updated_at FROM personal_secrets ORDER BY name") { rs, _ ->
@@ -94,18 +103,13 @@ class PersonalSecrets(
         return list()
     }
 
+    fun listNamesForMcp(tokenId: UUID): List<String> =
+        jdbc.queryForList("SELECT s.name $mcpScope ORDER BY s.name", String::class.java, tokenId)
+
     @Transactional
     fun revealForMcp(tokenId: UUID, name: String): PersonalSecretValue {
         val encrypted = jdbc.query(
-            """
-            SELECT s.encrypted_value FROM mcp_tokens t CROSS JOIN personal_secrets s
-            WHERE t.id=? AND s.name=? AND t.revoked_at IS NULL
-                AND jsonb_exists(t.permissions, 'SECRET_READ')
-                AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
-                AND (t.all_personal_secrets OR EXISTS (
-                    SELECT 1 FROM mcp_secret_grants g WHERE g.token_id=t.id AND g.secret_id=s.id
-                ))
-            """.trimIndent(),
+            "SELECT s.encrypted_value $mcpScope AND s.name=?",
             { rs, _ -> rs.getString(1) }, tokenId, name
         ).singleOrNull() ?: throw McpDenied()
         val result = decrypt(name, encrypted)
