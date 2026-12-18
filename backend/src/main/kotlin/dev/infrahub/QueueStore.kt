@@ -32,10 +32,16 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         rs.getString("runner_execution")?.let { mapper.readValue(it, RunnerExecution::class.java) }
     )
 
-    fun projects(): List<Project> = jdbc.query("SELECT * FROM projects ORDER BY created_at DESC, id") { rs, _ ->
-        Project(rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("repository_url"), rs.getTimestamp("created_at").toInstant(), rs.getString("source_provider"),
-            rs.getString("repository_url")?.let { if (sshAuthority.isBlank()) null else "$sshAuthority:${GitHub.repositoryName(it)}.git" })
+    private fun readProject(rs: ResultSet): Project {
+        val url = rs.getString("repository_url")
+        val sshUrl = url?.takeIf { sshAuthority.isNotBlank() }?.let { "$sshAuthority:${GitHub.repositoryName(it)}.git" }
+        return Project(
+            rs.getObject("id", UUID::class.java), rs.getString("name"), url,
+            rs.getTimestamp("created_at").toInstant(), rs.getString("source_provider"), sshUrl
+        )
     }
+
+    fun projects(): List<Project> = jdbc.query("SELECT * FROM projects ORDER BY created_at DESC, id") { rs, _ -> readProject(rs) }
 
     fun createProject(input: NewProject): Project {
         val name = input.name.trim()
@@ -43,7 +49,19 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         val url = input.repositoryUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { "https://github.com/${GitHub.repositoryName(it)}" }
         val id = UUID.randomUUID()
         jdbc.update("INSERT INTO projects(id, name, repository_url) VALUES (?, ?, ?)", id, name, url)
-        return projects().first { it.id == id }
+        return project(id)
+    }
+
+    fun renameProject(id: UUID, input: RenameProject): Project {
+        val name = input.name.trim()
+        require(name.isNotEmpty()) { "Укажите название проекта" }
+        val renamed = jdbc.query(
+            "UPDATE projects SET name = ? WHERE id = ? AND name IN (?, ?) RETURNING *",
+            { rs, _ -> readProject(rs) }, name, id, input.expectedName, name
+        ).firstOrNull()
+        if (renamed != null) return renamed
+        project(id)
+        throw Conflict("Название проекта уже изменилось. Откройте редактирование заново.")
     }
 
     fun sourceProvider(id: UUID, provider: String, expected: String): Project {
@@ -54,7 +72,8 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
     }
 
     fun builds(): List<Build> = jdbc.query("SELECT * FROM builds ORDER BY created_at DESC, id LIMIT 100") { rs, _ -> build(rs) }
-    fun project(id: UUID): Project = projects().firstOrNull { it.id == id } ?: throw MissingResource()
+    fun project(id: UUID): Project = jdbc.query("SELECT * FROM projects WHERE id = ?", { rs, _ -> readProject(rs) }, id)
+        .firstOrNull() ?: throw MissingResource()
     fun requested(project: UUID, request: UUID): Build? = jdbc.query("SELECT * FROM builds WHERE request_id = ?", { rs, _ -> build(rs) }, request).firstOrNull()?.also {
         if (it.projectId != project) throw Conflict("Этот идентификатор запуска уже использован другим проектом")
     }

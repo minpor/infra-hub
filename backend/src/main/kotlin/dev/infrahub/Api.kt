@@ -48,6 +48,8 @@ class Api(private val store: QueueStore, private val environment: Environment, p
     }
     @PostMapping("/projects") @ResponseStatus(HttpStatus.CREATED)
     fun createProject(@Valid @RequestBody input: NewProject) = store.createProject(input)
+    @PostMapping("/projects/{id}/rename")
+    fun renameProject(@PathVariable id: UUID, @Valid @RequestBody input: RenameProject) = store.renameProject(id, input)
     @GetMapping("/builds") fun builds() = store.builds()
     @PostMapping("/projects/{id}/builds") @ResponseStatus(HttpStatus.ACCEPTED)
     fun enqueue(@PathVariable id: UUID, @Valid @RequestBody input: NewBuild): Build {

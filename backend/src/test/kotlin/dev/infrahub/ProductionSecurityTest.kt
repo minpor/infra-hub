@@ -66,7 +66,7 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
     }
 
     @Test fun `server changes require CSRF even for a logged in user`() {
-        listOf("/api/projects/${UUID.randomUUID()}/source-provider", "/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
+        listOf("/api/projects/${UUID.randomUUID()}/source-provider", "/api/projects/${UUID.randomUUID()}/rename", "/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
             mvc.post(path) { with(ownerLogin()); contentType = org.springframework.http.MediaType.APPLICATION_JSON; content = "{}" }
                 .andExpect { status { isForbidden() } }
         }
@@ -86,6 +86,39 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
             contentType = org.springframework.http.MediaType.APPLICATION_JSON
             content = """{"name":"CSRF ${UUID.randomUUID()}"}"""
         }.andExpect { status { isCreated() } }
+    }
+
+    @Test fun `rename preserves project identity and rejects stale or duplicate names`() {
+        fun create(name: String): Project {
+            val response = mvc.post("/api/projects") {
+                with(ownerLogin())
+                browserCsrf()
+                contentType = APPLICATION_JSON
+                content = json.writeValueAsString(NewProject(name, "https://github.com/owner/example"))
+            }.andExpect { status { isCreated() } }.andReturn().response
+            return json.readValue(response.contentAsString, Project::class.java)
+        }
+
+        fun rename(id: UUID, name: String, expectedName: String) = mvc.post("/api/projects/$id/rename") {
+            with(ownerLogin())
+            browserCsrf()
+            contentType = APPLICATION_JSON
+            content = json.writeValueAsString(RenameProject(name, expectedName))
+        }
+
+        val suffix = UUID.randomUUID()
+        val project = create("Original $suffix")
+        val other = create("Existing $suffix")
+        val target = "Renamed $suffix"
+        rename(project.id, "  ", project.name).andExpect { status { isBadRequest() } }
+        rename(project.id, other.name.uppercase(), project.name).andExpect { status { isConflict() } }
+        rename(UUID.randomUUID(), target, project.name).andExpect { status { isNotFound() } }
+
+        repeat(2) {
+            val response = rename(project.id, " $target ", project.name).andExpect { status { isOk() } }.andReturn().response
+            assertThat(json.readValue(response.contentAsString, Project::class.java)).isEqualTo(project.copy(name = target))
+        }
+        rename(project.id, "Stale edit", project.name).andExpect { status { isConflict() } }
     }
 
     @Test fun `owner grants GitHub ID and revokes already authenticated requests`() {

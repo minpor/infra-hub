@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-test('project, real build, persisted logs, responsive layout', async ({ page }) => {
+test('project rename preserves real build and persisted logs on desktop and mobile', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto('/')
@@ -14,10 +14,19 @@ test('project, real build, persisted logs, responsive layout', async ({ page }) 
   const detail = page.getByRole('region', { name: 'Выбранная сборка' })
   await expect(detail.getByRole('status')).toContainText('тесты пройдены', { timeout: 30000 })
   await expect(detail.getByLabel('Логи сборки')).toContainText('PASS: greeting')
+  const renamed = `Renamed ${Date.now()}`
+  await page.getByLabel('Поиск проектов', { exact: true }).fill(name)
+  await row.getByRole('button', { name: 'Изменить название', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Изменить название проекта' })
+  await expect(dialog.getByLabel('Название', { exact: true })).toHaveValue(name)
+  await dialog.getByLabel('Название', { exact: true }).fill(renamed)
+  await dialog.getByRole('button', { name: 'Сохранить название', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: renamed, exact: true })).toBeVisible()
   await page.screenshot({ path: '../.local/checks/desktop.png', fullPage: true })
   await page.reload()
-  await expect(page.locator('article').filter({ hasText: name })).toBeVisible()
-  await page.locator('.build-row').filter({ hasText: name }).first().click()
+  await expect(page.getByRole('heading', { name: renamed, exact: true })).toBeVisible()
+  await page.locator('.build-row').filter({ hasText: renamed }).first().click()
   await expect(detail.getByLabel('Логи сборки')).toContainText('PASS: greeting')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('h1')).toBeVisible()

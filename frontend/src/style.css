@@ -60,3 +60,13 @@ select { width: 100%; padding: 12px; border: 1px solid #cbd0df; border-radius: 5
 
 .repository-provider { padding: 18px; margin: 18px 0; border: 1px solid var(--line, #d7dfdc); border-radius: 12px; }
 .repository-provider label { max-width: 320px; }
+
+.project-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:100%}
+.project-row-actions .secondary{padding-inline:12px}
+.project-name-dialog{width:min(440px,calc(100% - 32px));margin:auto;padding:0;color:inherit;overflow:auto}
+.project-name-dialog::backdrop{background:rgb(24 33 55 / 45%)}
+.project-name-dialog .actions{flex-wrap:wrap}
+@media(max-width:600px){
+  .project-row-actions{flex-basis:100%}
+  .project-row .project-row-actions button{flex:1 1 auto;width:auto;margin:0}
+}

@@ -10,6 +10,10 @@ data class NewProject(
     @field:NotBlank @field:Size(max = 80) val name: String,
     @field:Size(max = 240) val repositoryUrl: String? = null
 )
+data class RenameProject(
+    @field:NotBlank @field:Size(max = 80) val name: String,
+    @field:NotBlank @field:Size(max = 80) val expectedName: String
+)
 data class NewBuild(
     val requestId: UUID,
     @field:Size(max = 200) val ref: String = "HEAD",

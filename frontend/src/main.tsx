@@ -72,6 +72,51 @@ function BuildView({ id, onCancel }: { id: string; onCancel: (id: string) => Pro
   </section>
 }
 
+function ProjectNameDialog({ project, onClose, onSaved }: {
+  project: Project; onClose: () => void; onSaved: (project: Project) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState(project.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const nextName = name.trim()
+
+  useEffect(() => {
+    if (!dialog.current?.open) {
+      dialog.current?.showModal()
+      input.current?.select()
+    }
+  }, [])
+
+  return <dialog ref={dialog} className="panel project-name-dialog" aria-labelledby="project-name-title"
+    onClose={onClose} onCancel={event => { if (busy) event.preventDefault() }}>
+    <form className="project-form" onSubmit={async event => {
+      event.preventDefault()
+      if (busy || !nextName || nextName === project.name) return
+      setBusy(true)
+      setError('')
+      try {
+        const updated = await api<Project>(`/projects/${project.id}/rename`, { name: nextName, expectedName: project.name })
+        onSaved(updated)
+        dialog.current?.close()
+      } catch (error) {
+        setError((error as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    }}>
+      <h2 id="project-name-title">{t('Изменить название проекта')}</h2>
+      <label>{t('Название')}<input ref={input} value={name} onChange={event => setName(event.target.value)} maxLength={80} required disabled={busy}/></label>
+      {error && <p className="error" role="alert">{t(error)}</p>}
+      <div className="actions">
+        <button disabled={busy || !nextName || nextName === project.name}>{t('Сохранить название')}</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => dialog.current?.close()}>{t('Отмена')}</button>
+      </div>
+    </form>
+  </dialog>
+}
+
 function App() {
   useLanguage()
   const currentSection = () => {
@@ -99,8 +144,10 @@ function App() {
   const [name, setName] = useState('')
   const [repositoryUrl, setRepositoryUrl] = useState('')
   const [busy, setBusy] = useState(false)
-  const [launchProject, setLaunchProject] = useState<Project | null>(null)
+  const [launchProjectId, setLaunchProjectId] = useState<string | null>(null)
+  const [renamingProject, setRenamingProject] = useState<Project | null>(null)
   const [filter, setFilter] = useState('')
+  const launchProject = projects.find(project => project.id === launchProjectId)
   const requests = useRef(new Map<string, string>())
   const nameInput = useRef<HTMLInputElement>(null)
   useEffect(() => { if (formOpen) nameInput.current?.focus() }, [formOpen])
@@ -141,7 +188,7 @@ function App() {
     requests.current.set(projectId, requestId)
     try {
       const build = await api<Build>(`/projects/${projectId}/builds`, { requestId, ref, command, artifactPath: artifactPath.trim() || null })
-      requests.current.delete(projectId); setLaunchProject(null); setSelected(build.id); await refresh()
+      requests.current.delete(projectId); setLaunchProjectId(null); setSelected(build.id); await refresh()
     } catch (e) { setActionError((e as Error).message) } finally { setBusy(false) }
   }
   if (session === null) return <><LanguageSwitch/><main><p>{t("Проверяем доступ…")}</p></main></>
@@ -163,10 +210,26 @@ function App() {
         try { await api<Project>('/projects', { name, repositoryUrl: repositoryUrl || null }); setName(''); setRepositoryUrl(''); setFormOpen(false); await refresh() }
         catch (error) { setActionError((error as Error).message) } finally { setBusy(false) }
       }}><h2>{t("Новый проект")}</h2><label>{t("Название")}<input ref={nameInput} value={name} onChange={e => setName(e.target.value)} maxLength={80} required placeholder={t("Мой первый проект")}/></label><label>{t("Репозиторий GitHub")} <span className="muted">{t("· необязательно")}</span><input type="text" value={repositoryUrl} onChange={e => setRepositoryUrl(e.target.value)} maxLength={240} placeholder="https://github.com/owner/repository"/></label><p className="muted">{t("Публичные репозитории доступны сразу. Для приватных нужен доступ GitHub App к выбранному репозиторию.")}</p><div className="actions"><button disabled={busy}>{t("Создать проект")}</button><button type="button" className="secondary" onClick={() => setFormOpen(false)}>{t("Закрыть")}</button></div></form>}
-      {launchProject && <ProjectLaunch key={launchProject.id} project={launchProject} previous={builds.find(b => b.projectId === launchProject.id && b.source && !b.source.yamlRecipe)?.source} onClose={() => setLaunchProject(null)} onStarted={async build => { setLaunchProject(null); setSelected(build.id); await refresh() }}/>}
+      {launchProject && <ProjectLaunch key={launchProject.id} project={launchProject} previous={builds.find(b => b.projectId === launchProject.id && b.source && !b.source.yamlRecipe)?.source} onClose={() => setLaunchProjectId(null)} onStarted={async build => { setLaunchProjectId(null); setSelected(build.id); await refresh() }}/>}
+      {renamingProject && <ProjectNameDialog project={renamingProject} onClose={() => setRenamingProject(null)} onSaved={project => {
+        setProjects(current => current.map(item => item.id === project.id ? project : item))
+        setFilter(current => project.name.toLowerCase().includes(current.toLowerCase()) ? current : '')
+      }}/>}
       <div className="workspace"><div>
         <section id="projects" className="panel"><div className="panel-heading"><h2>{t("Ваши проекты")}</h2><span className="counter">{projects.length}</span></div><input className="search" aria-label={t("Поиск проектов")} placeholder={t("Найти проект…")} value={filter} onChange={e => setFilter(e.target.value)}/>
-          {!loaded ? <p className="empty">{connectionError ? t("Ждём подключения к backend.") : t("Загружаем проекты…")}</p> : projects.length === 0 ? <div className="empty"><span className="empty-mark">＋</span><h3>{t("Начните с первого проекта")}</h3><p>{t("Создайте проект и запустите проверочную сборку.")}<br/>{t("Результат и логи сохранятся после перезапуска.")}</p><button onClick={() => setFormOpen(true)}>{t("Создать проект")}</button></div> : projects.filter(p => p.name.toLowerCase().includes(filter.toLowerCase())).map(p => <article className="project-row" key={p.id}><div className="project-icon" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</div><div className="project-info"><h3>{p.name}</h3><p className="muted">{p.repositoryUrl || t("Без подключения GitHub")}</p></div><button className="secondary" disabled={busy || !!connectionError} onClick={() => { if (p.repositoryUrl) { setLaunchProject(p) } else { void run(p.id) } }}>{p.repositoryUrl ? t("Открыть проект") : t("Запустить проверку")}</button></article>)}
+          {!loaded ? <p className="empty">{connectionError ? t("Ждём подключения к backend.") : t("Загружаем проекты…")}</p> : projects.length === 0 ? <div className="empty"><span className="empty-mark">＋</span><h3>{t("Начните с первого проекта")}</h3><p>{t("Создайте проект и запустите проверочную сборку.")}<br/>{t("Результат и логи сохранятся после перезапуска.")}</p><button onClick={() => setFormOpen(true)}>{t("Создать проект")}</button></div> : projects.filter(p => p.name.toLowerCase().includes(filter.toLowerCase())).map(p => (
+            <article className="project-row" key={p.id}>
+              <div className="project-icon" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</div>
+              <div className="project-info"><h3>{p.name}</h3><p className="muted">{p.repositoryUrl || t("Без подключения GitHub")}</p></div>
+              <div className="project-row-actions">
+                <button type="button" className="secondary" disabled={busy || !!connectionError} onClick={() => setRenamingProject(p)}>{t('Изменить название')}</button>
+                <button type="button" className="secondary" disabled={busy || !!connectionError} onClick={() => {
+                  if (p.repositoryUrl) setLaunchProjectId(p.id)
+                  else void run(p.id)
+                }}>{p.repositoryUrl ? t("Открыть проект") : t("Запустить проверку")}</button>
+              </div>
+            </article>
+          ))}
           {loaded && projects.length > 0 && !projects.some(p => p.name.toLowerCase().includes(filter.toLowerCase())) && <p className="empty">{t("Проекты не найдены.")}</p>}
         </section>
         <section id="builds" className="panel"><div className="panel-heading"><h2>{t("Последние сборки")}</h2><span className="muted">{t("до 100 записей")}</span></div>{builds.length === 0 ? <p className="empty">{t("Здесь появятся очередь и история запусков.")}</p> : <ul className="build-list">{builds.map(b => <li key={b.id}><button className={`build-row ${selected === b.id ? 'selected' : ''}`} onClick={() => setSelected(b.id)} aria-pressed={selected === b.id}><div><strong>{projects.find(p => p.id === b.projectId)?.name || t("Проект")}</strong><span className="build-meta">{t(buildScenario(b.source))}{b.source ? ` · ${b.source.ref}` : ''}</span><span className="build-meta">{b.id.slice(0, 8)} · {date(b.createdAt)} · {t('Выполнение')}: {minutes(b.startedAt ? Math.max(0, Date.parse(b.finishedAt || new Date().toISOString()) - Date.parse(b.startedAt)) : null)}</span></div><Badge status={b.status}/></button></li>)}</ul>}</section>
