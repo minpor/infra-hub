@@ -4,6 +4,7 @@ services:
     environment:
       HUB_GOOGLE_PLAY_ENABLED: ${HUB_GOOGLE_PLAY_ENABLED:-false}
       HUB_GOOGLE_PLAY_APPLICATION_ID: ${HUB_GOOGLE_PLAY_APPLICATION_ID:-}
+      HUB_GOOGLE_PLAY_TRACK: ${HUB_GOOGLE_PLAY_TRACK:-alpha}
       HUB_GOOGLE_PLAY_CREDENTIALS_FILE: /run/google-play/service-account.json
       HUB_SECRETS_KEY_FILE: /run/hub-secrets/master.key
       HUB_PERSONAL_SECRETS_KEY_FILE: /run/personal-secrets/master.key
@@ -36,6 +37,7 @@ services:
       HUB_DOCKER_HOST: unix:///run/build-docker.sock
       HUB_GOOGLE_PLAY_ENABLED: ${HUB_GOOGLE_PLAY_ENABLED:-false}
       HUB_GOOGLE_PLAY_APPLICATION_ID: ${HUB_GOOGLE_PLAY_APPLICATION_ID:-}
+      HUB_GOOGLE_PLAY_TRACK: ${HUB_GOOGLE_PLAY_TRACK:-alpha}
       HUB_GOOGLE_PLAY_CREDENTIALS_FILE: /run/google-play/service-account.json
       HUB_SECRETS_KEY_FILE: /run/hub-secrets/master.key
       HUB_DEPLOY_DIRECTORY: /work/deployments

@@ -53,7 +53,7 @@ class GooglePlayTest {
         server.start()
     }
     private fun client() = GooglePlayClient(mapper, "http://127.0.0.1:${server.address.port}") { "secret-test-token" }
-    private fun publish() = client().publish(bundle, directory.resolve("mapping.txt"), "0.9.11", 169)
+    private fun publish(track: GooglePlayTrack = GooglePlayTrack.ALPHA) = client().publish(bundle, directory.resolve("mapping.txt"), "0.9.11", 169, track)
     @AfterEach fun stop() { server.stop(0) }
 
     @Test fun `version floor includes unused uploaded bundles apks and every track`() {
@@ -81,6 +81,34 @@ class GooglePlayTest {
         bundles = """{"bundles":[{"versionCode":169,"sha256":"$sha"}]}"""
         assertThat(publish().reused).isTrue()
         assertThat(calls.none { it.first == "PUT" || it.second.startsWith("/upload") || it.second.contains(":commit") }).isTrue()
+    }
+
+    @Test fun `production release updates production only and preserves ongoing reviews`() {
+        tracks = """{"tracks":[{"track":"alpha","releases":[{"status":"completed","versionCodes":["168"]}]},{"track":"production","releases":[{"status":"completed","versionCodes":["167"]}]}]}"""
+        val receipt = publish(GooglePlayTrack.PRODUCTION)
+        assertThat(receipt.track).isEqualTo("production")
+        assertThat(receipt.state).isEqualTo("SUBMITTED")
+        assertThat(calls.filter { it.first == "PUT" }).containsExactly("PUT" to "$root/edit-1/tracks/production")
+        val track = mapper.readTree(bodies["$root/edit-1/tracks/production"])
+        assertThat(track.path("track").asText()).isEqualTo("production")
+        assertThat(track.path("releases")[0].path("versionCodes")[0].asText()).isEqualTo("169")
+        assertThat(track.path("releases")[0].path("status").asText()).isEqualTo("completed")
+        assertThat(calls).contains("POST" to "$root/edit-1:validate", "POST" to "$root/edit-1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
+    }
+
+    @Test fun `repeating the production release uses existing signed bundle`() {
+        tracks = """{"tracks":[{"track":"production","releases":[{"status":"completed","versionCodes":["169"]}]}]}"""
+        bundles = """{"bundles":[{"versionCode":169,"sha256":"$sha"}]}"""
+        val receipt = publish(GooglePlayTrack.PRODUCTION)
+        assertThat(receipt.track).isEqualTo("production")
+        assertThat(receipt.reused).isTrue()
+        assertThat(calls.none { it.first == "PUT" || it.second.startsWith("/upload") || it.second.contains(":commit") }).isTrue()
+    }
+
+    @Test fun `unfinished production release blocks replacement`() {
+        tracks = """{"tracks":[{"track":"production","releases":[{"status":"inProgress","versionCodes":["168"]}]}]}"""
+        assertThatThrownBy { publish(GooglePlayTrack.PRODUCTION) }.hasMessageContaining("Production").hasMessageContaining("незавершённый")
+        assertThat(calls.none { it.first == "PUT" || it.second.startsWith("/upload") }).isTrue()
     }
 
     @Test fun `different bytes at same code cannot overwrite release`() {
@@ -111,11 +139,13 @@ class GooglePlayTest {
 
     @Test fun `connection is opt in for one prod application only`() {
         val id = UUID.randomUUID()
-        fun service(enabled: Boolean) = GooglePlayReleases(mock(JdbcTemplate::class.java), mock(TransactionTemplate::class.java), mapper, enabled, id.toString(), "/nonexistent")
+        fun service(enabled: Boolean, track: String = "alpha") = GooglePlayReleases(mock(JdbcTemplate::class.java), mock(TransactionTemplate::class.java), mapper, enabled, id.toString(), "/nonexistent", track)
         fun app(target: String, appId: UUID = id) = HubApplication(appId, UUID.randomUUID(), UUID.randomUUID(), "Android", null, 8080, "/", emptyList(), null, "ANDROID", mapOf("target" to target, "package" to "ru.aukni.app"))
         assertThat(service(false).nextCode(app("prod"), 168)).isEqualTo(169)
         assertThat(service(true).applies(app("prod"))).isTrue()
         assertThat(service(true).applies(app("prod", UUID.randomUUID()))).isFalse()
         assertThatThrownBy { service(true).applies(app("dev")) }.hasMessageContaining("PROD")
+        assertThat(service(true, "production").trackLabel).isEqualTo("Production")
+        assertThatThrownBy { service(true, "unknown") }.hasMessageContaining("alpha и production")
     }
 }

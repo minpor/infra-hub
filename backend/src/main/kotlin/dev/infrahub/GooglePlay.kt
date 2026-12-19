@@ -24,8 +24,13 @@ class GooglePlayReleases(
     private val mapper: ObjectMapper,
     @param:Value("\${hub.google-play-enabled:false}") private val enabled: Boolean,
     @param:Value("\${hub.google-play-application-id:}") private val applicationId: String,
-    @param:Value("\${hub.google-play-credentials-file:/run/google-play/service-account.json}") private val credentialsFile: String
+    @param:Value("\${hub.google-play-credentials-file:/run/google-play/service-account.json}") private val credentialsFile: String,
+    @Value("\${hub.google-play-track:alpha}") track: String
 ) {
+    private val releaseTrack = GooglePlayTrack.entries.firstOrNull { it.id == track }
+        ?: throw IllegalArgumentException("Google Play: допустимые каналы — alpha и production")
+    val trackLabel: String get() = releaseTrack.label
+
     private val credentials by lazy {
         val file = Path.of(credentialsFile)
         require(Files.size(file) in 1..65536) { "Google Play: неверный файл учётных данных" }
@@ -56,7 +61,7 @@ class GooglePlayReleases(
 
     fun check(app: HubApplication): Map<String, Any> {
         require(applies(app)) { "Google Play: подключение выключено для этого приложения" }
-        return mapOf("packageName" to "ru.aukni.app", "track" to "alpha", "highestVersionCode" to locked { client().highestCode() })
+        return mapOf("packageName" to "ru.aukni.app", "track" to releaseTrack.id, "highestVersionCode" to locked { client().highestCode() })
     }
 
     fun nextCode(app: HubApplication, published: Int): Int {
@@ -66,10 +71,15 @@ class GooglePlayReleases(
 
     fun publish(app: HubApplication, bundle: Path, mapping: Path, version: String, code: Int, receipt: Path): String? {
         if (!applies(app)) return null
-        val result = locked { client().publish(bundle, mapping, version, code) }
+        val result = locked { client().publish(bundle, mapping, version, code, releaseTrack) }
         Files.writeString(receipt, mapper.writeValueAsString(result))
-        return "Google Play Alpha: версия $version ($code) передана; доступность зависит от проверки Google."
+        return "Google Play $trackLabel: версия $version ($code) передана; доступность зависит от проверки Google."
     }
+}
+
+internal enum class GooglePlayTrack(val id: String, val label: String) {
+    ALPHA("alpha", "Alpha"),
+    PRODUCTION("production", "Production")
 }
 
 data class GooglePlayReceipt(val packageName: String, val track: String, val versionCode: Int, val sha256: String, val state: String, val reused: Boolean)
@@ -131,32 +141,32 @@ internal class GooglePlayClient(
         (assigned(list(edit, "tracks")) + list(edit, "bundles").map { code(it.path("versionCode")) } + list(edit, "apks").map { code(it.path("versionCode")) }).maxOrNull() ?: 0
     }
 
-    fun publish(bundle: Path, mapping: Path, version: String, versionCode: Int): GooglePlayReceipt = edit { edit ->
+    fun publish(bundle: Path, mapping: Path, version: String, versionCode: Int, releaseTrack: GooglePlayTrack): GooglePlayReceipt = edit { edit ->
         require(versionCode in 1..2100000000)
         val digest = MessageDigest.getInstance("SHA-256")
         Files.newInputStream(bundle).use { input -> val buffer = ByteArray(8192); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
         val tracks = list(edit, "tracks")
-        val alpha = tracks.firstOrNull { it.path("track").asText() == "alpha" }?.path("releases")?.toList().orEmpty()
+        val releases = tracks.firstOrNull { it.path("track").asText() == releaseTrack.id }?.path("releases")?.toList().orEmpty()
         val existing = list(edit, "bundles").firstOrNull { code(it.path("versionCode")) == versionCode }
         fun verify(bundle: JsonNode) {
             require(code(bundle.path("versionCode")) == versionCode && bundle.path("sha256").asText().equals(sha, ignoreCase = true)) { "Google Play: versionCode занят другим AAB или checksum не совпадает" }
         }
         if (existing != null) verify(existing)
-        if (existing != null && alpha.any { it.path("status").asText() == "completed" && it.path("versionCodes").any { value -> code(value) == versionCode } }) {
-            return@edit GooglePlayReceipt("ru.aukni.app", "alpha", versionCode, sha, "SUBMITTED", true)
+        if (existing != null && releases.any { it.path("status").asText() == "completed" && it.path("versionCodes").any { value -> code(value) == versionCode } }) {
+            return@edit GooglePlayReceipt("ru.aukni.app", releaseTrack.id, versionCode, sha, "SUBMITTED", true)
         }
-        require(alpha.none { it.path("status").asText() in setOf("draft", "inProgress", "halted") }) { "Google Play Alpha: есть незавершённый выпуск; завершите его в консоли" }
+        require(releases.none { it.path("status").asText() in setOf("draft", "inProgress", "halted") }) { "Google Play ${releaseTrack.label}: есть незавершённый выпуск; завершите его в консоли" }
         require(versionCode > (assigned(tracks).maxOrNull() ?: 0)) { "Google Play: уже назначена более новая версия; запустите новую сборку" }
         if (existing == null) verify(request("POST", "/upload$edit/bundles?uploadType=media", file = bundle, type = "application/octet-stream"))
         if (Files.isRegularFile(mapping)) request("POST", "/upload$edit/apks/$versionCode/deobfuscationFiles/proguard?uploadType=media", file = mapping, type = "application/octet-stream")
         val release = mapper.createObjectNode().put("name", "$version ($versionCode)").put("status", "completed")
         release.putArray("versionCodes").add(versionCode.toString())
-        val track = mapper.createObjectNode().put("track", "alpha")
+        val track = mapper.createObjectNode().put("track", releaseTrack.id)
         track.putArray("releases").add(release)
-        request("PUT", "$edit/tracks/alpha", track)
+        request("PUT", "$edit/tracks/${releaseTrack.id}", track)
         request("POST", "$edit:validate")
         request("POST", "$edit:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
-        GooglePlayReceipt("ru.aukni.app", "alpha", versionCode, sha, "SUBMITTED", false)
+        GooglePlayReceipt("ru.aukni.app", releaseTrack.id, versionCode, sha, "SUBMITTED", false)
     }
 }

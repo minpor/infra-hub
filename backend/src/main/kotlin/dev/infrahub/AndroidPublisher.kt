@@ -129,7 +129,7 @@ class AndroidPublisher(
         log("APK $version ($code): ${result["message"].asText()} · sha256:$sha\n")
         var playMessage = ""
         if (result["status"].asText() == "SUCCEEDED" && googlePlay.applies(app)) {
-            log("APK опубликован. Передача AAB в Google Play Alpha…\n")
+            log("APK опубликован. Передача AAB в Google Play ${googlePlay.trackLabel}…\n")
             val leaseLost = java.util.concurrent.atomic.AtomicBoolean(false)
             val keeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
             val task = keeper.scheduleWithFixedDelay({
