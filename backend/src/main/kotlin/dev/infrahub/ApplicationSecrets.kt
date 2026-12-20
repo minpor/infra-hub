@@ -48,7 +48,7 @@ data class SecretChange(val value: String? = null, val version: UUID? = null, va
 class ApplicationSecrets(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val cipher: SecretCipher, private val mapper: ObjectMapper) {
     private fun supported(app: UUID): String {
         val kind = jdbc.query("SELECT kind FROM applications WHERE id=?", { rs, _ -> rs.getString(1) }, app).firstOrNull() ?: throw MissingResource()
-        require(kind in setOf("COMPOSE", "STANDALONE")) { "Секреты доступны для Compose и Java-приложений" }
+        require(kind in setOf("COMPOSE", "STANDALONE", "ANDROID")) { "Секреты доступны для Compose, Java и Android-приложений" }
         require(jdbc.queryForObject("SELECT count(*) FROM pipelines WHERE application_id=? AND config_path IS NOT NULL", Long::class.java, app) == 0L) { "Секреты YAML-сценариев пока не поддерживаются" }
         return kind
     }
@@ -66,6 +66,7 @@ class ApplicationSecrets(private val jdbc: JdbcTemplate, private val tx: Transac
         val kind = supported(app)
         require(Regex("[A-Z_][A-Z0-9_]{0,127}").matches(name)) { "Имя переменной: A–Z, цифры и подчёркивание" }
         if (jdbc.queryForObject("SELECT count(*) FROM deployments WHERE application_id=? AND status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','INTERRUPTED')", Long::class.java, app) != 0L) throw Conflict("Дождитесь завершения выпуска перед изменением секретов")
+        if (kind == "ANDROID" && jdbc.queryForObject("SELECT count(*) FROM builds WHERE android_application_id=? AND status IN ('QUEUED','RUNNING','CANCEL_REQUESTED')", Long::class.java, app) != 0L) throw Conflict("Дождитесь завершения сборки перед изменением секретов")
         val previous = jdbc.query("SELECT version FROM application_secrets WHERE application_id=? AND name=?", { rs, _ -> rs.getObject(1, UUID::class.java) }, app, name).firstOrNull()
         if (previous != input.version) throw Conflict("Секрет изменён в другой вкладке. Обновите список")
         if (input.remove) {
@@ -75,6 +76,7 @@ class ApplicationSecrets(private val jdbc: JdbcTemplate, private val tx: Transac
             val value = requireNotNull(input.value) { "Введите значение секрета" }
             require(value.toByteArray(Charsets.UTF_8).size <= 8192 && '\u0000' !in value) { "Значение слишком длинное или содержит нулевой символ" }
             if (kind == "STANDALONE") require(name.length <= 80 && value.length <= 4096 && value.none { it == '\n' || it == '\r' }) { "Java-приложение принимает однострочное значение до 4096 символов и имя до 80 символов" }
+            if (kind == "ANDROID") require(value.isNotEmpty() && value.none { it.isISOControl() }) { "Android-сборка принимает непустое однострочное значение" }
             val entries = snapshot(app).toMutableMap().apply { put(name, cipher.encrypt("$app:$name", value)) }
             if (kind == "STANDALONE") {
                 val legacy = mapper.readTree(jdbc.queryForObject("SELECT environment::text FROM applications WHERE id=?", String::class.java, app)!!).fieldNames().asSequence().toSet()

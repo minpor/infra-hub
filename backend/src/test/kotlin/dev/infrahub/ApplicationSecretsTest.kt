@@ -62,4 +62,26 @@ class ApplicationSecretsTest @Autowired constructor(private val secrets: Applica
         assertThat(secrets.snapshot(app.id)).isEmpty()
         assertThat(store.releaseEnvironment(d.id)["TOKEN"]).isEqualTo("first-value")
     }
+
+    @Test fun `android pipeline snapshots separately scoped encrypted build secrets`() {
+        val android = store.create(NewApplication(UUID.randomUUID(), project.id, app.serverId, "Android DEV", 18091, 8080,
+            kind = "ANDROID", configuration = mapOf("target" to "dev", "ref" to "dev", "directory" to "/opt/aukni-dev-download",
+                "url" to "https://aukni.minpor-dev.ru", "certificate" to "a".repeat(64), "package" to "ru.aukni.app.dev")))
+        secrets.change(android.id, "SDK_KEY", SecretChange("private-sdk-value"))
+        val source = SourceSnapshot("owner/repo", "dev", "a".repeat(40), "build", "android-release.jar")
+        val ordinary = queue.enqueue(project.id, UUID.randomUUID(), source)
+        val build = queue.enqueue(project.id, UUID.randomUUID(), source, android.id)
+        assertThat(jdbc.queryForObject("SELECT android_secret_snapshot::text FROM builds WHERE id=?", String::class.java, build.id))
+            .doesNotContain("private-sdk-value")
+        assertThat(build.toString()).doesNotContain("private-sdk-value")
+        val worker = UUID.randomUUID()
+        jdbc.update("UPDATE builds SET status='RUNNING',worker_id=?,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=?", worker, ordinary.id)
+        assertThat(queue.androidBuildSecrets(ordinary.id, worker)).isEmpty()
+        jdbc.update("UPDATE builds SET status='SUCCEEDED' WHERE id=?", ordinary.id)
+        jdbc.update("UPDATE builds SET status='RUNNING',worker_id=?,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=?", worker, build.id)
+        assertThatThrownBy { queue.androidBuildSecrets(build.id, UUID.randomUUID()) }.isInstanceOf(org.springframework.web.server.ResponseStatusException::class.java)
+        assertThat(queue.androidBuildSecrets(build.id, worker)).containsEntry("SDK_KEY", "private-sdk-value")
+        val version = jdbc.queryForObject("SELECT version FROM application_secrets WHERE application_id=? AND name='SDK_KEY'", UUID::class.java, android.id)
+        assertThatThrownBy { secrets.change(android.id, "SDK_KEY", SecretChange("replacement", version)) }.isInstanceOf(Conflict::class.java)
+    }
 }

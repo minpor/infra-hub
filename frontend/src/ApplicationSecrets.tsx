@@ -5,7 +5,7 @@ import { t } from './i18n'
 
 type Secret = { name: string; version: string; updatedAt: string }
 type Listing = { configured: boolean; items: Secret[] }
-export function ApplicationSecrets({ applicationId, environment, disabled }: { applicationId: string; environment: string; disabled: boolean }) {
+export function ApplicationSecrets({ applicationId, environment, disabled, build = false }: { applicationId: string; environment: string; disabled: boolean; build?: boolean }) {
   const [listing, setListing] = useState<Listing | null>(null)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
@@ -24,8 +24,8 @@ export function ApplicationSecrets({ applicationId, environment, disabled }: { a
       setNotice(t('Сохранено. Изменения применятся при следующем выпуске.'))
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  return <details className="note application-secrets"><summary>{t('Секреты приложения')} · {environment.toUpperCase()}</summary>
-    <p className="muted">{t('Значения зашифрованы и после сохранения не показываются. Передаются только при выкладке этого приложения; в сборки не попадают.')}</p>
+  return <details className="note application-secrets"><summary>{t(build ? 'Секреты Android-сборки' : 'Секреты приложения')} · {environment.toUpperCase()}</summary>
+    <p className="muted">{t(build ? 'Значения зашифрованы и доступны только сборке этого Android-приложения. Код сборки может включить их в APK.' : 'Значения зашифрованы и после сохранения не показываются. Передаются только при выкладке этого приложения; в сборки не попадают.')}</p>
     {error && <p role="alert" className="error">{t(error)}</p>}
     {notice && <p role="status">{notice}</p>}
     {listing && !listing.configured && <p role="status">{t('Настройте ключ шифрования секретов Infra Hub')}</p>}

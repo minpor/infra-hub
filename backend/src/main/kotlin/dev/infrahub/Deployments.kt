@@ -106,13 +106,15 @@ class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: Transactio
         if (yaml == null && app.kind != "STANDALONE") {
             val sourceRef = jdbc.queryForObject("SELECT source_ref FROM builds WHERE id=?", String::class.java, input.buildId)
             val artifact = jdbc.queryForObject("SELECT artifact_path FROM builds WHERE id=?", String::class.java, input.buildId)
+            val boundAndroidApp = jdbc.queryForObject("SELECT android_application_id FROM builds WHERE id=?", UUID::class.java, input.buildId)
+            require(boundAndroidApp == null || boundAndroidApp == appId) { "Android-сборка относится к другому приложению" }
             require(if (app.kind == "ANDROID") artifact == "android-release.jar" else artifact != "android-release.jar") { "Тип артефакта не соответствует приложению" }
             require(sourceRef == app.configuration["ref"]) { "Ветка сборки не соответствует окружению приложения" }
         }
         val reference = build.image?.reference ?: if (yaml != null && yaml.definition.build.artifact == null) "source:${build.source.sha}" else throw Conflict("Выберите успешную сборку этого проекта с опубликованным образом")
         val execution = yaml?.let { YamlExecution(it, environment(appId)) }
         jdbc.update("INSERT INTO deployments(id,application_id,build_id,image_reference,yaml_execution) VALUES (?,?,?,?,?::jsonb)", input.requestId, appId, input.buildId, reference, execution?.let(mapper::writeValueAsString))
-        jdbc.update("UPDATE deployments SET secret_snapshot=?::jsonb WHERE id=?", mapper.writeValueAsString(secrets.snapshot(appId)), input.requestId)
+        if (app.kind != "ANDROID") jdbc.update("UPDATE deployments SET secret_snapshot=?::jsonb WHERE id=?", mapper.writeValueAsString(secrets.snapshot(appId)), input.requestId)
         get(input.requestId)
     }!!
     fun releaseEnvironment(id: UUID): Map<String, String> {

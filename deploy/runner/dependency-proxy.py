@@ -17,7 +17,7 @@ ALLOWED = frozenset({
     "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
     "registry.npmjs.org", "nodejs.org",
     "dl.google.com", "maven.google.com", "download.jetbrains.com", "download-cdn.jetbrains.com",
-    "cache-redirector.jetbrains.com", "maven.pkg.jetbrains.space",
+    "cache-redirector.jetbrains.com", "maven.pkg.jetbrains.space", "nexus-external.vkteam.ru",
 })
 SLOTS = threading.BoundedSemaphore(128)
 

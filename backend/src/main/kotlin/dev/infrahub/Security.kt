@@ -57,7 +57,7 @@ class ProductionSecurity(private val webAccess: GitHubWebAccess) {
     @Bean fun productionChain(http: HttpSecurity): SecurityFilterChain = http
         .authorizeHttpRequests {
             it.requestMatchers("/api/health").permitAll()
-                .requestMatchers("/internal/builds/*/source").permitAll() // Separate worker credential and lease checks in WorkerSources.
+                .requestMatchers("/internal/builds/*/source", "/internal/builds/*/environment").permitAll() // Separate worker credential and lease checks in WorkerSources.
                 .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
                 .requestMatchers(
                     "/api/web-access", "/api/web-access/**",

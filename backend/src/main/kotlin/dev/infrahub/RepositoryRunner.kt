@@ -10,12 +10,31 @@ import java.net.http.HttpRequest
 import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.util.UUID
+import java.util.Properties
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 class RunnerFailure(message: String) : RuntimeException(message)
+
+/** Redact complete lines, even when a value straddles two output chunks. */
+internal class BuildSecretLog(private val values: Collection<String>, private val log: (String) -> Unit) {
+    private val pending = StringBuilder()
+    fun append(chunk: String) {
+        pending.append(chunk)
+        val end = pending.lastIndexOf("\n")
+        if (end < 0) return
+        emit(pending.substring(0, end + 1))
+        pending.delete(0, end + 1)
+    }
+    fun flush() {
+        if (pending.isNotEmpty()) emit(pending.toString())
+        pending.clear()
+    }
+    private fun emit(text: String) = log(values.fold(text) { output, value -> output.replace(value, "[скрыто]") })
+}
 
 @Component
 @Profile("worker")
@@ -136,10 +155,36 @@ class RepositoryRunner(
             })
             if (cacheVolume != null) log(0, "Хранилище: $cacheVolume → /cache (Gradle distributions, Gradle dependencies, npm)\n")
             if (executor.runInput(docker + listOf("exec", "-i", name, "sh", "-c", "cat > /work/source.tar.gz"), directory, 30, directory.resolve("source.tar.gz"), ::heartbeat, { log(0, it) }) != 0) throw RunnerFailure("Не удалось передать исходники в контейнер.")
+            val buildSecrets = if (source.artifactPath == "android-release.jar") {
+                checkLease()
+                val request = HttpRequest.newBuilder(URI.create("${apiUrl.trimEnd('/')}/internal/builds/${build.id}/environment"))
+                    .timeout(Duration.ofSeconds(8)).header("X-Worker-Id", worker.toString()).header("X-Worker-Secret", secret).GET().build()
+                val response = client.send(request, limitedBody(128 * 1024))
+                if (response.statusCode() != 200) throw RunnerFailure("Не удалось загрузить параметры Android-сборки.")
+                checkLease()
+                val properties = Properties().apply { load(response.body().inputStream()) }
+                if (properties.isNotEmpty()) {
+                    val file = Files.createTempFile(directory, "android-build-", ".properties", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                    try {
+                        Files.write(file, response.body())
+                        val transfer = docker + listOf("exec", "-i", name, "sh", "-c", "umask 077; cat > /work/android-build.properties")
+                        if (executor.runInput(transfer, directory, 30, file, ::heartbeat, {}) != 0) throw RunnerFailure("Не удалось передать параметры Android-сборки.")
+                    } finally { Files.deleteIfExists(file) }
+                }
+                properties.values.map { it.toString() }.sortedByDescending(String::length)
+            } else emptyList()
             store.completeStep(build.id, worker, 0, 0)
             start(1)
             log(1, "Лимиты: ${resources.cpus} CPU · ${resources.memoryGiB} GiB RAM · ${RunnerDiagnostics.PIDS_LIMIT} процессов/потоков · 40 минут\n$ ${source.command}\n")
-            val code = executor.run(docker + listOf("exec", "--env", "HUB_COMMIT_SHA=${source.sha}", "--env", "CHROME_BIN=/usr/bin/chromium", name, "/opt/hub/run-build", source.command), directory, 2400, ::heartbeat) { log(1, it) }
+            val buildEnvironment = if (buildSecrets.isNotEmpty()) listOf("--env", "HUB_BUILD_SECRETS_FILE=/work/android-build.properties") else emptyList()
+            val buildCommand = docker + listOf("exec", "--env", "HUB_COMMIT_SHA=${source.sha}", "--env", "CHROME_BIN=/usr/bin/chromium") +
+                buildEnvironment + listOf(name, "/opt/hub/run-build", source.command)
+            val code = if (buildSecrets.isEmpty()) {
+                executor.run(buildCommand, directory, 2400, ::heartbeat) { log(1, it) }
+            } else {
+                val output = BuildSecretLog(buildSecrets) { log(1, it) }
+                try { executor.run(buildCommand, directory, 2400, ::heartbeat, output::append) } finally { output.flush() }
+            }
             val diagnostics = try {
                 RunnerDiagnostics.parse(control("exec", name, "python3", "-c", RunnerDiagnostics.command))
             } catch (_: RunnerFailure) {

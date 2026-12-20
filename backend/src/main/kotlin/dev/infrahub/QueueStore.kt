@@ -10,7 +10,7 @@ import java.sql.ResultSet
 import java.util.UUID
 
 @Repository
-class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper,
+class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemplate, private val mapper: ObjectMapper, private val secrets: ApplicationSecrets,
     @param:Value("\${hub.repository-ssh-authority:}") private val sshAuthority: String = ""
 ) {
     fun overview(): Map<String, Long> = mapOf(
@@ -97,13 +97,20 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         }, id, after)
     }
 
-    fun enqueue(project: UUID, request: UUID, source: SourceSnapshot? = null): Build = tx.execute {
+    fun enqueue(project: UUID, request: UUID, source: SourceSnapshot? = null, androidApplicationId: UUID? = null): Build = tx.execute {
         val id = UUID.randomUUID()
         if (jdbc.queryForObject("SELECT count(*) FROM projects WHERE id = ?", Long::class.java, project) == 0L) throw MissingResource()
+        val androidSecrets = androidApplicationId?.let { app ->
+            jdbc.execute("SELECT pg_advisory_xact_lock(4821902)")
+            require(source?.artifactPath == "android-release.jar" && jdbc.queryForObject(
+                "SELECT count(*) FROM applications WHERE id=? AND project_id=? AND kind='ANDROID'", Long::class.java, app, project
+            ) == 1L)
+            secrets.snapshot(app)
+        }.orEmpty()
         val inserted = jdbc.update("""
-            INSERT INTO builds(id, project_id, request_id, recipe, repository, source_ref, commit_sha, build_command, artifact_path, yaml_recipe, source_provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+            INSERT INTO builds(id, project_id, request_id, recipe, repository, source_ref, commit_sha, build_command, artifact_path, yaml_recipe, source_provider, android_application_id, android_secret_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)
             ON CONFLICT (request_id) DO NOTHING
-        """.trimIndent(), id, project, request, if (source == null) "JAVA_EXAMPLE_V1" else "REPOSITORY_V1", source?.repository, source?.ref, source?.sha, source?.command, source?.artifactPath, source?.yamlRecipe?.let(mapper::writeValueAsString), source?.sourceProvider ?: "GITHUB")
+        """.trimIndent(), id, project, request, if (source == null) "JAVA_EXAMPLE_V1" else "REPOSITORY_V1", source?.repository, source?.ref, source?.sha, source?.command, source?.artifactPath, source?.yamlRecipe?.let(mapper::writeValueAsString), source?.sourceProvider ?: "GITHUB", androidApplicationId, mapper.writeValueAsString(androidSecrets))
         val result = jdbc.query("SELECT * FROM builds WHERE request_id = ?", { rs, _ -> build(rs) }, request).single()
         if (result.projectId != project) throw Conflict("Этот идентификатор запуска уже использован другим проектом")
         if (inserted == 1) (if (source == null) listOf("Компиляция", "Тесты", "Упаковка JAR") else listOf(if (source.sourceProvider == "INFRA_HUB") "Исходники Infra Hub" else "Исходники GitHub", "Сборка и тесты") + (if (source.artifactPath != null) listOf("Сохранение JAR", "Docker-образ", "Публикация образа") else emptyList())).forEachIndexed { index, name ->
@@ -111,6 +118,11 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         }
         result
     }!!
+
+    fun androidBuildSecrets(id: UUID, worker: UUID): Map<String, String> = jdbc.query(
+        "SELECT android_application_id,android_secret_snapshot::text FROM builds WHERE id=? AND worker_id=? AND status='RUNNING' AND lease_until>clock_timestamp()",
+        { rs, _ -> rs.getObject(1, UUID::class.java)?.let { secrets.decrypt(it, rs.getString(2)) }.orEmpty() }, id, worker
+    ).firstOrNull() ?: throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN)
 
     fun recordImage(id: UUID, worker: UUID, image: PublishedImage) {
         if (jdbc.update("""

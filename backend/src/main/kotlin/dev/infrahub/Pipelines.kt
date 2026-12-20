@@ -156,6 +156,7 @@ class PipelineService(private val jdbc: JdbcTemplate, private val tx: Transactio
             selected = source.copy(command = "export HUB_ANDROID_CODE=$code; " + source.command)
         }
         return tx.execute {
+        if (application.kind == "ANDROID") jdbc.execute("SELECT pg_advisory_xact_lock(4821902)")
         val p = jdbc.queryForMap("SELECT * FROM pipelines WHERE id=? FOR UPDATE", id)
         val active = (p["build_id"] as UUID?)?.let { queue.get(it) }
         if (releaseRequested) {
@@ -173,7 +174,7 @@ class PipelineService(private val jdbc: JdbcTemplate, private val tx: Transactio
         if (active?.status in setOf(BuildStatus.QUEUED, BuildStatus.RUNNING, BuildStatus.CANCEL_REQUESTED)) return@execute active!!
         if (!manual && p["last_fingerprint"] == fingerprint && active != null) return@execute active
         val app = deployments.application(p["application_id"] as UUID)
-        val b = queue.enqueue(app.projectId, requestId, selected)
+        val b = queue.enqueue(app.projectId, requestId, selected, app.id.takeIf { app.kind == "ANDROID" && source.yamlRecipe == null })
         jdbc.update("UPDATE pipelines SET last_sha=?,last_fingerprint=?,build_id=?,deployment_id=NULL,release_requested=?,message='Сборка поставлена в очередь',checked_at=clock_timestamp() WHERE id=?", source.sha, fingerprint, b.id, releaseRequested, id)
         b
         }!!
