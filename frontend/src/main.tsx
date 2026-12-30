@@ -63,7 +63,7 @@ function BuildView({ id, onCancel }: { id: string; onCancel: (id: string) => Pro
     <ol className="steps">{detail?.steps.map(step => <li key={step.position}><span className="step-number">{step.position + 1}</span><strong>{t(step.name)}</strong><Badge status={step.status}/></li>)}</ol>
     <div className="terminal"><div className="terminal-head"><span>{t("ВЫВОД ПРОЦЕССОВ")}</span><button className="log-mode" aria-pressed={fullLog} onClick={() => setFullLog(!fullLog)}>{fullLog ? t('Краткий журнал') : t('Полный журнал')}</button></div><pre aria-label={t("Логи сборки")}>{logs.length ? (fullLog ? logs.map(log => log.text).join('') : compactBuildLogs(logs.map(log => log.text).join(''))) : t("Ожидаем вывод worker…")}</pre></div>
     {detail?.build.source?.yamlRecipe && <div className="result"><strong>{t('Конфигурация YAML')}</strong><p><code>{detail.build.source.yamlRecipe.path}</code></p><p className="muted">SHA-256: <code>{detail.build.source.yamlRecipe.sha256}</code></p>{detail.build.source.yamlRecipe.yaml && <details><summary>{t('Просмотр YAML этой сборки')}</summary><pre className="config-preview">{detail.build.source.yamlRecipe.yaml}</pre></details>}</div>}
-    {detail?.build.image && <div className="result"><strong>{t("Опубликованный образ")}</strong><p style={{ overflowWrap: 'anywhere' }}><code>{detail.build.image.reference}</code></p><p className="muted">JAR: {Math.ceil(detail.build.image.artifactSize / 1024)} KiB · SHA-256: <code style={{ overflowWrap: 'anywhere' }}>{detail.build.image.artifactSha256}</code></p></div>}
+    {detail?.build.image && <div className="result"><strong>{t(detail.build.image.retiredAt ? "Срок хранения образа истёк" : "Опубликованный образ")}</strong><p style={{ overflowWrap: 'anywhere' }}><code>{detail.build.image.reference}</code></p><p className="muted">JAR: {Math.ceil(detail.build.image.artifactSize / 1024)} KiB · SHA-256: <code style={{ overflowWrap: 'anywhere' }}>{detail.build.image.artifactSha256}</code></p></div>}
     {detail?.build.message && <p className="result" role="status">{t(detail.build.message)}</p>}
     {detail && active(detail.build.status) && <button className="secondary" disabled={busy || detail.build.status === 'CANCEL_REQUESTED'} onClick={async () => {
       setBusy(true)
@@ -122,7 +122,7 @@ function App() {
   const currentSection = () => {
     const hash = window.location.hash
     if (hash.startsWith('#settings/') || hash === '#settings' || hash === '#runner') {
-      return ['secrets', 'mcp', 'access'].find(tab => hash === '#settings/' + tab) || 'settings'
+      return ['secrets', 'mcp', 'access', 'images'].find(tab => hash === '#settings/' + tab) || 'settings'
     }
     return ['servers', 'applications'].find(section => hash === '#' + section) || 'projects'
   }
@@ -193,8 +193,8 @@ function App() {
   }
   if (session === null) return <><LanguageSwitch/><main><p>{t("Проверяем доступ…")}</p></main></>
   if (!session) return <><div className="login-language"><LanguageSwitch/></div><main className="login panel"><img src="/assets/mark.svg" alt="" width="64"/><h1>Infra Hub</h1><p>{t("Войдите через GitHub, чтобы управлять проектами и сборками.")}</p>{new URLSearchParams(location.search).get('login') === 'denied' && <p role="alert" className="error">{t('Не удалось войти через GitHub. Для доступа обратитесь к владельцу Infra Hub.')}</p>}<a className="login-button" href="/oauth2/authorization/github">{t("Войти через GitHub")}</a></main></>
-  const inSettings = ['settings', 'mcp', 'secrets', 'access'].includes(section)
-  const settingsTab = session.owner && (section === 'mcp' || section === 'secrets' || (section === 'access' && session.login)) ? section : 'runner'
+  const inSettings = ['settings', 'mcp', 'secrets', 'access', 'images'].includes(section)
+  const settingsTab = session.owner && (section === 'images' || section === 'mcp' || section === 'secrets' || (section === 'access' && session.login)) ? section : 'runner'
   return <>
     <a className="skip" href="#main">{t("Перейти к содержимому")}</a>
     <header><a className="brand" href="/"><img src="/assets/mark.svg" alt=""/>infra-hub</a><nav aria-label={t("Основная навигация")}><a href="#projects" aria-current={section === 'projects' ? 'page' : undefined}>{t("Проекты")}</a><a href="#builds">{t("Сборки")}</a><a href="#applications" aria-current={section === 'applications' ? 'page' : undefined}>{t("Приложения")}</a><a href="#servers" aria-current={section === 'servers' ? 'page' : undefined}>{t("Серверы")}</a><a href="#settings/runner" aria-current={inSettings ? 'page' : undefined}>{t("Настройки")}</a></nav><LanguageSwitch/><button className="secondary" onClick={async () => { const token = await csrfToken(); await fetch('/logout', { method: 'POST', headers: token ? { 'X-XSRF-TOKEN': token } : {} }); window.location.assign('/') }}><span className="logout-text">{t("Выйти")}</span><span className="logout-icon" aria-hidden="true">↪</span></button></header>

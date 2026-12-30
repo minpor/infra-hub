@@ -7,7 +7,7 @@ This is a direction, not a delivery schedule. [Current capabilities](capabilitie
 - Independently exercise a clean server installation and restoration using the community guides.
 - Add automated Compose/configuration checks and repeatable packaging/release artifacts.
 - Make rootless provisioning portable and resource-aware.
-- Implement log/artifact/image retention without losing rollback dependencies.
+- Extend local image retention to logs and release artifacts while protecting rollback dependencies.
 - Improve observability, external failure notification and backup verification.
 
 ## Product and integrations

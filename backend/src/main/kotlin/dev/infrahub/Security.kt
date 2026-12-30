@@ -61,6 +61,7 @@ class ProductionSecurity(private val webAccess: GitHubWebAccess) {
                 .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
                 .requestMatchers(
                     "/api/web-access", "/api/web-access/**",
+                    "/api/image-cleanup", "/api/image-cleanup/**",
                     "/api/mcp-settings", "/api/mcp-settings/**",
                     "/api/personal-secrets", "/api/personal-secrets/**",
                     "/api/applications/*/secrets", "/api/applications/*/secrets/**"

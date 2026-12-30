@@ -11,7 +11,7 @@ type Deployment = { id: string; applicationId: string; buildId: string; imageRef
 type Server = { id: string; name: string; status: string }
 const labels: Record<string, string> = { QUEUED: 'В очереди', RUNNING: 'Выполняется', SUCCEEDED: 'Успешно', FAILED: 'Ошибка', INTERRUPTED: 'Нужна сверка', CANCEL_REQUESTED: 'Отменяется', CANCELLED: 'Отменён' }
 function acceptsBuild(app: App, build: Build) {
-  if (build.projectId !== app.projectId || build.status !== 'SUCCEEDED') return false
+  if (build.projectId !== app.projectId || build.status !== 'SUCCEEDED' || build.image?.retiredAt) return false
   if (build.source?.yamlRecipe) return build.source.yamlRecipe.applicationId === app.id
   if (app.kind === 'SCRIPT') return false
   return !!build.image && (!app.kind || app.kind === 'STANDALONE' || (build.source?.ref === app.configuration?.ref &&

@@ -49,6 +49,6 @@ data class BuildDetail(val build: Build, val steps: List<Step>)
 class MissingResource : RuntimeException()
 class Conflict(val explanation: String) : RuntimeException(explanation)
 
-data class PublishedImage(val reference: String, val artifactSha256: String, val artifactSize: Long)
+data class PublishedImage(val reference: String, val artifactSha256: String, val artifactSize: Long, val retiredAt: Instant? = null)
 
 data class RunnerExecution(val cpus: Int, val memoryGiB: Int, val cacheStatus: String, val cacheVolume: String? = null)

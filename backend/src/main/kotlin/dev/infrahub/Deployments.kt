@@ -99,6 +99,7 @@ class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: Transactio
         if (jdbc.queryForObject("SELECT count(*) FROM deployments WHERE application_id = ? AND status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','INTERRUPTED')", Long::class.java, appId) != 0L) throw Conflict("Предыдущий деплой ещё не завершён. Для прерванного запуска нажмите «Сверить и повторить»")
         if (jdbc.queryForObject("SELECT count(*) FROM builds WHERE id=? AND project_id=? AND status='SUCCEEDED'", Long::class.java, input.buildId, app.projectId) != 1L) throw Conflict("Выберите успешную сборку этого проекта с опубликованным образом")
         val build = queue.get(input.buildId)
+        if (build.image?.retiredAt != null) throw Conflict("Срок хранения образа истёк. Запустите новую сборку.")
         if (build.projectId != app.projectId || build.status != BuildStatus.SUCCEEDED) throw Conflict("Выберите успешную сборку этого проекта с опубликованным образом")
         val yaml = build.source?.yamlRecipe
         if (yaml != null) require(yaml.applicationId == appId) { "YAML build belongs to a different application" }
@@ -146,6 +147,7 @@ class DeploymentStore(private val jdbc: JdbcTemplate, private val tx: Transactio
     }!!
     fun claim(owner: UUID): Deployment? = tx.execute {
         jdbc.execute("SELECT pg_advisory_xact_lock(4821902)")
+        if (jdbc.queryForObject("SELECT running FROM image_cleanup", Boolean::class.java) == true) return@execute null
         jdbc.update("UPDATE deployments SET execution_millis=execution_millis + GREATEST(0, (EXTRACT(EPOCH FROM (LEAST(clock_timestamp(),lease_until)-attempt_started_at))*1000)::bigint), attempt_started_at=NULL, status = 'INTERRUPTED', message = 'Потеряна связь с исполнителем. Сверьте и повторите тот же выпуск.', finished_at = clock_timestamp(), lease_until = NULL WHERE status IN ('RUNNING','CANCEL_REQUESTED') AND lease_until < clock_timestamp()")
         if (jdbc.queryForObject("SELECT count(*) FROM deployments WHERE status IN ('RUNNING','CANCEL_REQUESTED')", Long::class.java) != 0L) return@execute null
         val next = jdbc.query("SELECT * FROM deployments WHERE status = 'QUEUED' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED") { rs, _ -> row(rs) }.firstOrNull() ?: return@execute null

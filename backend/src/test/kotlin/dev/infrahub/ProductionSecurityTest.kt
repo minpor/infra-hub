@@ -66,7 +66,7 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
     }
 
     @Test fun `server changes require CSRF even for a logged in user`() {
-        listOf("/api/projects/${UUID.randomUUID()}/source-provider", "/api/projects/${UUID.randomUUID()}/rename", "/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
+        listOf("/api/image-cleanup", "/api/image-cleanup/run", "/api/projects/${UUID.randomUUID()}/source-provider", "/api/projects/${UUID.randomUUID()}/rename", "/api/applications", "/api/applications/${UUID.randomUUID()}/deployments", "/api/applications/${UUID.randomUUID()}/rollback", "/api/deployments/${UUID.randomUUID()}/retry", "/api/servers", "/api/servers/${UUID.randomUUID()}/trust", "/api/servers/${UUID.randomUUID()}/check").forEach { path ->
             mvc.post(path) { with(ownerLogin()); contentType = org.springframework.http.MediaType.APPLICATION_JSON; content = "{}" }
                 .andExpect { status { isForbidden() } }
         }
@@ -165,7 +165,7 @@ class ProductionSecurityTest @Autowired constructor(private val mvc: MockMvc, pr
             }.andReturn().request.getSession(false) as MockHttpSession
             mvc.get("/api/projects") { this.session = session }.andExpect { status { isOk() } }
             mvc.get("/api/projects") { with(githubLogin(memberId + 1, "Fixture-operator")) }.andExpect { status { isForbidden() } }
-            for (path in listOf(accessPath, "/api/mcp-settings", "/api/personal-secrets", "/api/applications/${UUID.randomUUID()}/secrets")) {
+            for (path in listOf(accessPath, "/api/image-cleanup", "/api/mcp-settings", "/api/personal-secrets", "/api/applications/${UUID.randomUUID()}/secrets")) {
                 mvc.get(path) { this.session = session }.andExpect { status { isForbidden() } }
             }
             mvc.post(account) { this.session = session; browserCsrf() }.andExpect { status { isForbidden() } }

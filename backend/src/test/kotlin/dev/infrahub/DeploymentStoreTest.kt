@@ -3,6 +3,8 @@ package dev.infrahub
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.AfterEach
+import org.springframework.transaction.support.TransactionTemplate
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -10,7 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import java.util.UUID
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = ["hub.scheduling-enabled=false", "spring.datasource.url=\${HUB_TEST_DATABASE_URL}"])
-class DeploymentStoreTest @Autowired constructor(private val store: DeploymentStore, private val queue: QueueStore, private val jdbc: JdbcTemplate) {
+class DeploymentStoreTest @Autowired constructor(private val store: DeploymentStore, private val queue: QueueStore, private val jdbc: JdbcTemplate, private val cleanup: ImageCleanup, private val tx: TransactionTemplate) {
     private lateinit var project: Project
     private lateinit var app: HubApplication
     @BeforeEach fun setup() {
@@ -104,4 +106,131 @@ class DeploymentStoreTest @Autowired constructor(private val store: DeploymentSt
         assertThat(store.get(d.id).executionMillis).isEqualTo(elapsed)
     }
 
+    @AfterEach fun resetRetention() {
+        jdbc.execute("TRUNCATE image_cleanup")
+        jdbc.execute("INSERT INTO image_cleanup DEFAULT VALUES")
+    }
+
+    private fun published(days: Int, ref: String = "main", path: String = "app.jar"): UUID {
+        val id = build().id
+        val digest = id.toString().replace("-", "").repeat(2)
+        jdbc.update("""
+            UPDATE builds SET finished_at=now() - make_interval(days => ?), source_ref=?, artifact_path=?, image_reference=?
+            WHERE id=?
+        """.trimIndent(), days, ref, path, "localhost:5000/infra-hub/${project.id}@sha256:$digest", id)
+        return id
+    }
+
+    private val policy = ImagePolicy(false, 14, 2, 0)
+    private fun candidates() = cleanup.plan().filter { it.remove }.map { it.id }
+
+    @Test fun `protects distinct releases and current, source branches, pending release, shared digest and active pipeline`() {
+        cleanup.save(policy)
+        val old = published(95)
+        val previous = published(94)
+        val current = published(93)
+        val owner = UUID.randomUUID()
+        for (id in listOf(old, previous, current, current)) {
+            val deployment = store.enqueue(app.id, NewDeployment(UUID.randomUUID(), id))
+            store.claim(owner)
+            store.finish(deployment.id, owner, "SUCCEEDED", "OK")
+        }
+        published(92, ref = "dev")
+        published(91, path = "another.jar")
+        val queued = published(90)
+        val deployment = store.enqueue(app.id, NewDeployment(UUID.randomUUID(), queued))
+        val pipeline = published(89)
+        jdbc.update("INSERT INTO pipelines(id,application_id,ref,command,artifact_path,build_id) VALUES (?,?,'main','test','app.jar',?)",
+            UUID.randomUUID(), app.id, pipeline)
+        val shared = published(88)
+        jdbc.update("UPDATE builds SET image_reference=(SELECT image_reference FROM builds WHERE id=?) WHERE id=?", current, shared)
+        val expired = published(17)
+        published(12)
+        published(10)
+        published(1)
+        assertThat(candidates()).containsExactlyInAnyOrder(old, expired)
+        store.claim(owner)
+        store.finish(deployment.id, owner, "INTERRUPTED", "verify")
+        assertThat(candidates()).containsExactlyInAnyOrder(old, expired)
+        assertThatThrownBy { cleanup.save(policy.copy(days = 0)) }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { cleanup.save(policy.copy(keepVersions = 1)) }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { cleanup.request(policy.copy(cacheGiB = 15)) }.isInstanceOf(Conflict::class.java)
+    }
+
+    @Test fun `cleanup waits for idle queues, closes claims and retries unfinished deletion without losing build history`() {
+        cleanup.save(policy)
+        val old = published(90)
+        val recent = published(88)
+        published(80)
+        assertThat(candidates()).containsExactly(old)
+        val storage = object : ImageStorage {
+            var checks = 0
+            override fun checkInventory(images: List<RegistryImage>, recovering: Boolean): Long {
+                checks++
+                if (checks == 1) error("preflight failed")
+                return 100
+            }
+            override fun clean(images: List<RegistryImage>, transfers: List<UUID>, cacheGiB: Int): Long {
+                check(images.single { it.remove }.id == old)
+                if (checks == 2) error("simulated failure after tag removal")
+                check(images.single { it.remove }.pending)
+                check(cacheGiB == 0)
+                queue.enqueue(project.id, UUID.randomUUID())
+                store.enqueue(app.id, NewDeployment(UUID.randomUUID(), recent))
+                check(queue.claim(UUID.randomUUID()) == null && store.claim(UUID.randomUUID()) == null)
+                return 310
+            }
+        }
+        val worker = ImageCleanupWorker(jdbc, cleanup, storage, tx)
+        worker.tick()
+        cleanup.request(policy)
+        val waiting = queue.enqueue(project.id, UUID.randomUUID())
+        worker.tick()
+        assertThat(storage.checks).isZero()
+        queue.cancel(waiting.id)
+        worker.tick()
+        assertThat(cleanup.view().lastError).isNotNull()
+        assertThat(queue.get(old).image!!.retiredAt).isNull()
+        cleanup.request(policy)
+        worker.tick()
+        assertThat(queue.get(old).image!!.retiredAt).isNotNull()
+        assertThatThrownBy { store.enqueue(app.id, NewDeployment(UUID.randomUUID(), old)) }.isInstanceOf(Conflict::class.java)
+        cleanup.request(policy)
+        worker.tick()
+        assertThat(cleanup.view().lastError).isNull()
+        assertThat(cleanup.view().lastCount).isEqualTo(1)
+        assertThat(cleanup.view().freedBytes).isEqualTo(210L)
+        assertThat(candidates()).isEmpty()
+        assertThat(queue.claim(UUID.randomUUID())).isNotNull()
+        assertThat(store.claim(UUID.randomUUID())).isNotNull()
+    }
+
+    @Test fun `scheduled cleanup protects newly enqueued deploy during preflight and runs once per day`() {
+        cleanup.save(policy.copy(enabled = true))
+        val old = published(90)
+        published(88)
+        published(80)
+        val storage = object : ImageStorage {
+            var runs = 0
+            override fun checkInventory(images: List<RegistryImage>, recovering: Boolean): Long {
+                check(images.single { it.remove }.id == old)
+                TransactionTemplate(tx.transactionManager!!).apply {
+                    propagationBehavior = TransactionTemplate.PROPAGATION_REQUIRES_NEW
+                }.executeWithoutResult { store.enqueue(app.id, NewDeployment(UUID.randomUUID(), old)) }
+                return 1
+            }
+            override fun clean(images: List<RegistryImage>, transfers: List<UUID>, cacheGiB: Int): Long {
+                check(images.none { it.remove })
+                runs++
+                return 1
+            }
+        }
+        val worker = ImageCleanupWorker(jdbc, cleanup, storage, tx)
+        worker.tick()
+        store.cancel(store.list().first().id)
+        worker.tick()
+        assertThat(storage.runs).isEqualTo(1)
+        assertThat(cleanup.view().lastError).isNull()
+        assertThat(candidates()).containsExactly(old)
+    }
 }

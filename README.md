@@ -122,7 +122,8 @@ The server configuration is source-built: prebuilt public Infra Hub images and a
 - Repository command timeout: 40 minutes; 512 processes; 4 GiB `/work` and 512 MiB `/tmp` tmpfs within the job memory limit. CPU/RAM defaults: 6 CPU / 16 GiB, adjustable in the UI. These are job settings, not minimum panel requirements.
 - Build network access goes through an explicit HTTPS dependency allowlist; arbitrary hosts, private registries and extra toolchains require operator changes.
 - General image publishing takes one JAR up to 256 MiB; it does not execute repository Dockerfiles. Deployment image transfer is limited to 2 GiB.
-- No automatic log/image retention, PR status publishing, release tags, GitHub Actions YAML engine, Kubernetes support or HA installation.
+- Owners can configure [local image and BuildKit retention](docs/operations.md#image-cleanup) in Settings → Images.
+- No automatic log retention, PR status publishing, release tags, GitHub Actions YAML engine, Kubernetes support or HA installation.
 - Rollback does not undo database migrations or external side effects. Interrupted deployments require reconciliation of the same deployment ID.
 - Runtime environment values are stored in PostgreSQL and are **not encrypted at rest by the application**. Protect the database, volumes and backups.
 

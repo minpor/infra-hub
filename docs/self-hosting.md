@@ -197,6 +197,6 @@ Restore only into an isolated, empty replacement database, with API/worker/deplo
 | JAR/image publish fails | Exact path, 256 MiB bound, executable JAR, runtime digest, registry availability |
 | SSH host key changed | Independently verify the target; never automatically accept a replacement |
 | Deployment INTERRUPTED | Reconcile the same ID, inspect remote receipt and real application health |
-| Disk fills | PostgreSQL logs/history, registry, Docker layers, artifacts; no automatic retention policy exists |
+| Disk fills | Check [Settings → Images](operations.md#image-cleanup), PostgreSQL logs/history, dependency volumes and release artifacts |
 
 See [operations](operations.md), [security policy](../SECURITY.md), and [capabilities](capabilities.md). Test restoration and isolation on your own host; configuration validation and local tests alone do not establish production readiness.

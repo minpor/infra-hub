@@ -37,4 +37,4 @@ Android is an Aukni integration: allowed app IDs/URLs, version file layout, sign
 
 ## Not yet provided
 
-Team/RBAC or multi-tenant hosting; a universal workflow YAML engine; PR check publishing and release tags; Kubernetes/HA; Windows/macOS workers; a general Android setup wizard; automatic retention/garbage collection; persistent shared dependency caching; a verified one-command installer; application-level encryption of environment values. Operator-owned backups and restoration tests remain necessary.
+Team/RBAC or multi-tenant hosting; a universal workflow YAML engine; PR check publishing and release tags; Kubernetes/HA; Windows/macOS workers; a general Android setup wizard; automatic log and release artifact retention; persistent shared dependency caching; a verified one-command installer; application-level encryption of environment values. Operator-owned backups and restoration tests remain necessary.

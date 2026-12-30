@@ -8,4 +8,4 @@ Tag format: `<namespace>/<project UUID>:<build UUID>`. After push, worker reads 
 
 The local registry runs on the same rootless daemon, bound to 127.0.0.1:5000. Back up its data volume. External registries need separately configured authentication/TLS; worker can receive a mounted Docker config via `HUB_REGISTRY_CONFIG_DIRECTORY`. Default generic deployment assumes a registry accessible without additional deployer credentials.
 
-Temporary packaging tags are removed after the attempt. Registry blobs, BuildKit layers and crash leftovers need operator retention/cleanup. A bare JAR download is not provided by the general publisher; the JAR is in the published image. See [deployments](deployments.md).
+Temporary packaging tags are removed after the attempt. Configure [image cleanup](operations.md#image-cleanup) to remove old local registry tags, unreferenced layers and stale BuildKit cache. Investigate orphan tags after an interrupted push before resuming cleanup. A bare JAR download is not provided by the general publisher; the JAR is in the published image. See [deployments](deployments.md).

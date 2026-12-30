@@ -1,0 +1,10 @@
+.image-cleanup .runner-resource-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.image-cleanup .runner-resource-inputs label { align-content: start; min-width: 0; }
+.image-cleanup .runner-resource-inputs small { line-height: 1.6; }
+.cleanup-report { display: flex; flex-wrap: wrap; gap: 18px 28px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.cleanup-report small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 7px; }
+.cleanup-report strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .image-cleanup .runner-resource-inputs { grid-template-columns: minmax(0, 1fr); }
+  .image-cleanup .actions button { flex: 1 1 200px; }
+}

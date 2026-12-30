@@ -28,7 +28,7 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
         rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("started_at")?.toInstant(),
         rs.getTimestamp("finished_at")?.toInstant(), rs.getString("message"),
         rs.getString("repository")?.let { SourceSnapshot(it, rs.getString("source_ref"), rs.getString("commit_sha"), rs.getString("build_command"), rs.getString("artifact_path"), rs.getString("yaml_recipe")?.let { yaml -> mapper.readValue(yaml, YamlRecipe::class.java) }, rs.getString("source_provider")) },
-        rs.getString("image_reference")?.let { PublishedImage(it, rs.getString("artifact_sha256"), rs.getLong("artifact_size")) },
+        rs.getString("image_reference")?.let { PublishedImage(it, rs.getString("artifact_sha256"), rs.getLong("artifact_size"), rs.getTimestamp("image_retired_at")?.toInstant()) },
         rs.getString("runner_execution")?.let { mapper.readValue(it, RunnerExecution::class.java) }
     )
 
@@ -156,6 +156,7 @@ class QueueStore(private val jdbc: JdbcTemplate, private val tx: TransactionTemp
     // Serialize claims across worker processes. A partial unique index enforces the single execution lane too.
     fun claim(worker: UUID): Build? = tx.execute {
         jdbc.execute("SELECT pg_advisory_xact_lock(4821901)")
+        if (jdbc.queryForObject("SELECT running FROM image_cleanup", Boolean::class.java) == true) return@execute null
         expireLocked()
         if (jdbc.queryForObject("SELECT count(*) FROM builds WHERE status IN ('RUNNING', 'CANCEL_REQUESTED')", Long::class.java) != 0L) return@execute null
         val next = jdbc.query("SELECT * FROM builds WHERE status = 'QUEUED' ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED") { rs, _ -> build(rs) }.firstOrNull() ?: return@execute null
