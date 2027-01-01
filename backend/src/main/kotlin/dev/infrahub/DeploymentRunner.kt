@@ -94,7 +94,7 @@ class DeploymentRunner(
         val transferTag = "infra-hub-transfer:${deployment.id}"
         run(docker + listOf("tag", deployment.imageReference, transferTag), 20)
         run(docker + listOf("image", "save", "--platform", sourceImage["Os"].asText() + "/" + sourceImage["Architecture"].asText(), transferTag), output = archive)
-        ssh.withCommand(server, "docker image load --quiet") { args -> run(args, input = archive) }
+        ssh.withCommand(server, "docker image load --quiet") { args -> run(args, timeout = 30 * 60L, input = archive) }
         val verification = directory.resolve("verification.json")
         Files.writeString(verification, mapper.writeValueAsString(mapOf("tag" to transferTag, "layers" to sourceImage["RootFS"]["Layers"], "configuration" to sourceImage["Config"], "architecture" to sourceImage["Architecture"].asText(), "os" to sourceImage["Os"].asText())))
         val importScript = javaClass.getResource("/deploy/verify-import.py")!!.readText()
